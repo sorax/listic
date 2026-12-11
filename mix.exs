@@ -59,6 +59,7 @@ defmodule Listic.MixProject do
        app: false,
        compile: false,
        depth: 1},
+      {:igniter, "~> 0.9", only: [:dev, :test]},
       {:jason, "~> 1.2"},
       {:lazy_html, ">= 0.1.0", only: :test},
       {:phoenix_ecto, "~> 4.5"},
