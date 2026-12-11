@@ -371,3 +371,18 @@ Where the server handled it via:
       document = LazyHTML.from_fragment(html)
       matches = LazyHTML.filter(document, "your-complex-selector")
       IO.inspect(matches, label: "Matches")
+
+<!-- werkbank:rules begin file=entry source=viakom-skills sha=8ae1b4459d77520ca80e2809b226d2582ae9e097 release=0.3.0 -->
+<!-- Generated from scripts/setup-repo.mjs of the bundle entwicklung 0.3.0. Do not edit between these markers; check or update with the skill `setup-repo` from the bundle `entwicklung` (`/entwicklung:setup-repo`), tracker `github`. No local settings inside. Everything outside the markers belongs to this repo. -->
+
+## Werkbank conventions
+
+This repo follows the Werkbank conventions (bundle `entwicklung` 0.3.0) for planning and tracking. Before reading or writing the issue tracker, and before planning maps, implementation maps or build tickets, read the rules under `docs/agents/`:
+
+- `docs/agents/issue-tracker.md` — GitHub issue tracker of this repo: wayfinding operations, implementation-map operations and the Ticket-Dev relationship convention. A wayfinder map carries decision tickets and implementation maps as children; build tickets are children of an implementation map — never flat issues.
+- `docs/agents/domain.md` — domain docs: `GLOSSARY.md`, ADRs under `docs/adr/` and how to use their vocabulary.
+- `docs/agents/triage-labels.md` — the label strings of the five triage roles in this repo.
+- `docs/agents/repo-content.md` — what belongs in the repository: where acceptance evidence, one-off code and operations notes go; read it before committing any of them.
+
+The required checks of this repo are its own contract in `.werkbank/checks.json`; nothing here replaces them. If a rules file or one of its sections is missing, or a file carries no `werkbank:rules` marker, stop before any tracker write and run the repo connection with the skill `setup-repo` from the bundle `entwicklung` (`/entwicklung:setup-repo`), tracker `github`. Instructions outside these markers are this repo's own.
+<!-- werkbank:rules end file=entry -->

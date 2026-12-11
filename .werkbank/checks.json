@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "precommit",
+      "command": "mix",
+      "args": [
+        "precommit"
+      ],
+      "cwd": ".",
+      "timeout_ms": 900000,
+      "requires": [
+        "mix"
+      ]
+    }
+  ]
+}

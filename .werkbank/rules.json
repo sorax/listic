@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "source": {
+    "name": "viakom-skills",
+    "sha": "8ae1b4459d77520ca80e2809b226d2582ae9e097",
+    "release": "0.3.0"
+  },
+  "target": {
+    "host": "github.com",
+    "repo": "sorax/listic"
+  },
+  "artifacts": [
+    {
+      "path": "docs/agents/issue-tracker.md",
+      "kind": "issue-tracker",
+      "template": "issue-tracker-github.md",
+      "mode": "100644",
+      "region_sha256": "3fff054468285f5962d1f637da3ba27f8d41ea8076c92c62ca1c7d79905eb21f",
+      "local": {
+        "pr_triage": "no",
+        "relationships": {
+          "sub_issues": "native",
+          "blocked_by": "native"
+        }
+      }
+    },
+    {
+      "path": "docs/agents/domain.md",
+      "kind": "domain",
+      "template": "domain.md",
+      "mode": "100644",
+      "region_sha256": "5bb55249311dd2d38863b1d70145c4ecddf811d5e7f6a8a1f2f1bc2537b9f1dc"
+    },
+    {
+      "path": "docs/agents/triage-labels.md",
+      "kind": "triage-labels",
+      "template": "triage-labels.md",
+      "mode": "100644",
+      "region_sha256": "f91911e92e60a71ffa80a130f125dec4c887a92a66ce32fa3d60b253af738ccc",
+      "local": {
+        "labels": {
+          "needs-triage": "needs-triage",
+          "needs-info": "needs-info",
+          "ready-for-agent": "ready-for-agent",
+          "ready-for-human": "ready-for-human",
+          "wontfix": "wontfix"
+        }
+      }
+    },
+    {
+      "path": "docs/agents/repo-content.md",
+      "kind": "repo-content",
+      "template": "repo-content.md",
+      "mode": "100644",
+      "region_sha256": "801097b593aeb573e0cf1108ac5c082e982ebf7c649b651fbbed9f87b5f8903e"
+    },
+    {
+      "path": "AGENTS.md",
+      "kind": "entry",
+      "mode": "100644",
+      "separator": {
+        "text": "\n",
+        "prefix_sha256": "2502e3431c6bfc27d4afc8c3a30c79ceb8ae1be5a4880dc9c2bb1332c14a1270"
+      },
+      "region_sha256": "94b07031ace2f81140c887561ca6f3beb9b17681f410d4108918889922de0489"
+    },
+    {
+      "path": "CLAUDE.md",
+      "kind": "entry",
+      "via": "AGENTS.md"
+    }
+  ]
+}
