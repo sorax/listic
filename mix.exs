@@ -11,7 +11,8 @@ defmodule Listic.MixProject do
       aliases: aliases(),
       deps: deps(),
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
-      listeners: [Phoenix.CodeReloader]
+      listeners: [Phoenix.CodeReloader],
+      consolidate_protocols: Mix.env() != :dev
     ]
   end
 
@@ -40,6 +41,7 @@ defmodule Listic.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
+      {:ash, "~> 3.0"},
       {:bandit, "~> 1.5"},
       {:daisyui,
        github: "saadeghi/daisyui",
@@ -70,6 +72,7 @@ defmodule Listic.MixProject do
       {:phoenix, "~> 1.8.18"},
       {:postgrex, ">= 0.0.0"},
       {:req, "~> 0.5"},
+      {:sourceror, "~> 1.8", only: [:dev, :test]},
       {:swoosh, "~> 1.16"},
       {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},
       {:telemetry_metrics, "~> 1.0"},

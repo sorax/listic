@@ -1,5 +1,9 @@
 import Config
 
+config :ash,
+  policies: [show_policy_breakdowns?: true],
+  keyset_signing_secret: "kBlBqqQ+GcOgb2gM7dAMOFPuB6VBU5fMSn0MJM187FQ"
+
 # Configure your database
 config :listic, Listic.Repo,
   username: "postgres",
