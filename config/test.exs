@@ -2,7 +2,8 @@ import Config
 
 config :ash,
   policies: [show_policy_breakdowns?: true],
-  keyset_signing_secret: "yFeQZTJrSyG96nm8vOnDlyru02pCm9j056z6yssST6s"
+  keyset_signing_secret: "yFeQZTJrSyG96nm8vOnDlyru02pCm9j056z6yssST6s",
+  disable_async?: true
 
 # Configure your database
 #
