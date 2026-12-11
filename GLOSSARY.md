@@ -20,18 +20,22 @@ _Avoid_: Element, Node, Knoten, Punkt, Zeile
 Zustand eines Eintrags, den jemand als erledigt markiert hat; der Eintrag bleibt an seinem Platz und wird durchgestrichen dargestellt. Der Zustand gilt nur für den Eintrag selbst, nicht für die Einträge darunter.
 _Avoid_: erledigt, fertig, completed
 
-**Bearbeiter**:
+**Bearbeiter** (im Code `Editor`):
 Eine Person, die eine Liste gerade geöffnet hat und für die anderen an Name, Farbe und Cursor erkennbar ist.
 _Avoid_: User, Nutzer, Teilnehmer, Client
 
+**Verbindung** (im Code `Connection`):
+Ein Beitritt eines Bearbeiters zu einer Liste. Jede offene Seite ist eine eigene Verbindung mit eigenem Cursor; ein Bearbeiter mit zwei Fenstern hat zwei. Reißt die Netzverbindung einer Seite ab, endet ihre Verbindung, und das erneute Beitreten beginnt eine neue.
+_Avoid_: Teilnehmer, Sitzung, Session, Client
+
 ## Änderungen
 
-**Änderung**:
+**Änderung** (im Code `Change`):
 Eine einzelne Bearbeitung eines Bearbeiters an einer Liste. Der Server legt die Reihenfolge aller Änderungen fest und lehnt eine Änderung ab, die auf dem dann gültigen Stand nicht mehr möglich ist.
 _Avoid_: Operation, Event, Update
 
 **Löschen**:
-Eine Änderung, die einen Eintrag samt allen Einträgen darunter aus der Liste nimmt. Gelöschte Einträge bleiben eine Zeit lang wiederherstellbar. Eine Liste behält immer mindestens einen Eintrag; der letzte wird beim Löschen nur geleert.
+Eine Änderung, die einen Eintrag samt allen Einträgen darunter aus der Liste nimmt. Gelöschte Einträge bleiben eine Zeit lang wiederherstellbar. Eine Liste behält immer mindestens einen Eintrag; wird der letzte gelöscht, tritt ein leerer an seine Stelle.
 _Avoid_: Entfernen, Archivieren
 
 **Wiederherstellen**:
