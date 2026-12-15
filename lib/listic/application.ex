@@ -12,8 +12,8 @@ defmodule Listic.Application do
       Listic.Repo,
       {DNSCluster, query: Application.get_env(:listic, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Listic.PubSub},
-      # Start a worker by calling: Listic.Worker.start_link(arg)
-      # {Listic.Worker, arg},
+      {Registry, keys: :unique, name: Listic.OutlineRegistry},
+      {DynamicSupervisor, name: Listic.OutlineSupervisor, strategy: :one_for_one},
       # Start to serve requests, typically the last entry
       ListicWeb.Endpoint
     ]
