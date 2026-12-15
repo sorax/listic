@@ -1,0 +1,186 @@
+defmodule Listic.Sync.State do
+  @moduledoc """
+  Der Stand einer Liste im Sync-Kern: Titel, Einträge samt der Angabe
+  „gelöscht“ und die Cursor der Verbindungen.
+
+  Reines Elixir ohne Ash, Prozess oder Datenbank.
+
+  ## Datenform
+
+  Nach außen, etwa in der Fallsammlung und später zum Browser, hat der Stand
+  diese JSON-Form (`to_wire/1`, `from_wire/1`):
+
+      {
+        "title": "Einkauf",
+        "items": [
+          {"id": "a", "text": "Milch", "checked": false, "deleted": false,
+           "children": [...]}
+        ],
+        "cursors": {"<Verbindungs-ID>": {"target": "a", "anchor": 0, "head": 5}}
+      }
+
+  Die Einträge stehen als Baum in der Reihenfolge der Geschwister. `deleted`
+  sagt, ob der Eintrag selbst gelöscht wurde; als gelöscht gilt er auch, wenn
+  ein Eintrag über ihm gelöscht wurde (`deleted?/2`). `from_wire/1` setzt für
+  fehlende Felder `checked`, `deleted`, `children` und `cursors` die leeren
+  Werte ein.
+
+  Ein Cursor ist eine Auswahl im Titel (`"target": "title"`) oder in einem
+  Eintrag: `anchor` ist ihr Anfang, `head` ihr Ende, beides Positionen in
+  UTF-16-Einheiten. Eine Verbindung ohne Cursor fehlt in `cursors`.
+  """
+
+  @enforce_keys [:title]
+  defstruct title: "", items: %{}, children: %{nil => []}, cursors: %{}
+
+  @typedoc "ID eines Eintrags."
+  @type item_id :: String.t()
+
+  @typedoc "Ziel einer Text-Änderung oder eines Cursors: der Titel oder ein Eintrag."
+  @type target :: :title | item_id()
+
+  @type item :: %{
+          id: item_id(),
+          text: String.t(),
+          checked: boolean(),
+          parent: item_id() | nil,
+          deleted: boolean()
+        }
+
+  @type cursor :: %{target: target(), anchor: non_neg_integer(), head: non_neg_integer()}
+
+  @type t :: %__MODULE__{
+          title: String.t(),
+          items: %{item_id() => item()},
+          children: %{(item_id() | nil) => [item_id()]},
+          cursors: %{String.t() => cursor()}
+        }
+
+  @doc """
+  Baut einen Stand aus Titel und Einträgen.
+
+  Die Einträge kommen als flache Liste mit `id`, `parent`, `text`, `checked`
+  und `deleted`; Geschwister stehen in ihrer Reihenfolge.
+  """
+  @spec new(String.t(), [item()]) :: t()
+  def new(title, items) do
+    items = Enum.map(items, &Map.take(&1, [:id, :text, :checked, :parent, :deleted]))
+
+    %__MODULE__{
+      title: title,
+      items: Map.new(items, &{&1.id, &1}),
+      children: Map.merge(%{nil => []}, Enum.group_by(items, & &1.parent, & &1.id))
+    }
+  end
+
+  @doc "Liest einen Stand aus seiner JSON-Form."
+  @spec from_wire(map()) :: t()
+  def from_wire(%{"title" => title} = wire) do
+    items = flatten(Map.get(wire, "items", []), nil)
+
+    cursors =
+      Map.new(Map.get(wire, "cursors", %{}), fn {connection, cursor} ->
+        {connection,
+         %{
+           target: target_from_wire(cursor["target"]),
+           anchor: cursor["anchor"],
+           head: cursor["head"]
+         }}
+      end)
+
+    %{new(title, items) | cursors: cursors}
+  end
+
+  defp flatten(items, parent) do
+    Enum.flat_map(items, fn item ->
+      own = %{
+        id: item["id"],
+        text: Map.get(item, "text", ""),
+        checked: Map.get(item, "checked", false),
+        deleted: Map.get(item, "deleted", false),
+        parent: parent
+      }
+
+      [own | flatten(Map.get(item, "children", []), item["id"])]
+    end)
+  end
+
+  @doc "Schreibt einen Stand in seine JSON-Form."
+  @spec to_wire(t()) :: map()
+  def to_wire(%__MODULE__{} = state) do
+    %{
+      "title" => state.title,
+      "items" => tree_to_wire(state, nil),
+      "cursors" =>
+        Map.new(state.cursors, fn {connection, cursor} ->
+          {connection,
+           %{
+             "target" => target_to_wire(cursor.target),
+             "anchor" => cursor.anchor,
+             "head" => cursor.head
+           }}
+        end)
+    }
+  end
+
+  defp tree_to_wire(state, parent) do
+    state.children
+    |> Map.get(parent, [])
+    |> Enum.map(fn id ->
+      item = Map.fetch!(state.items, id)
+
+      %{
+        "id" => id,
+        "text" => item.text,
+        "checked" => item.checked,
+        "deleted" => item.deleted,
+        "children" => tree_to_wire(state, id)
+      }
+    end)
+  end
+
+  @doc "Liest ein Ziel aus der JSON-Form: `\"title\"` ist der Titel, alles andere eine Eintrags-ID."
+  @spec target_from_wire(String.t()) :: target()
+  def target_from_wire("title"), do: :title
+  def target_from_wire(id), do: id
+
+  @doc "Schreibt ein Ziel in die JSON-Form."
+  @spec target_to_wire(target()) :: String.t()
+  def target_to_wire(:title), do: "title"
+  def target_to_wire(id), do: id
+
+  @doc "Der Text des Ziels, oder `:error`, wenn es kein solches Ziel gibt."
+  @spec fetch_text(t(), target()) :: {:ok, String.t()} | :error
+  def fetch_text(state, :title), do: {:ok, state.title}
+
+  def fetch_text(state, id) do
+    case Map.fetch(state.items, id) do
+      {:ok, item} -> {:ok, item.text}
+      :error -> :error
+    end
+  end
+
+  @doc "Setzt den Text des Ziels, das es geben muss."
+  @spec put_text(t(), target(), String.t()) :: t()
+  def put_text(state, :title, text), do: %{state | title: text}
+
+  def put_text(state, id, text) do
+    %{state | items: Map.update!(state.items, id, &%{&1 | text: text})}
+  end
+
+  @doc """
+  Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
+  ihm wurde gelöscht. Der Eintrag muss existieren.
+  """
+  @spec deleted?(t(), item_id()) :: boolean()
+  def deleted?(state, id) do
+    item = Map.fetch!(state.items, id)
+    item.deleted or (item.parent != nil and deleted?(state, item.parent))
+  end
+
+  @doc "Entfernt den Cursor einer Verbindung."
+  @spec drop_cursor(t(), String.t()) :: t()
+  def drop_cursor(state, connection) do
+    %{state | cursors: Map.delete(state.cursors, connection)}
+  end
+end
