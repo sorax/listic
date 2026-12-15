@@ -57,6 +57,16 @@ defmodule ListicWeb.CurrentEditorTest do
     |> assert_editor(%{editor | name: "Bertha"})
   end
 
+  test "kürzt einen sehr langen Namen auf 40 Zeichen", %{conn: conn} do
+    session = visit(conn, ~p"/")
+    editor = current_editor(session)
+
+    session
+    |> fill_in("Dein Name", with: String.duplicate("Ö", 5000))
+    |> click_button("Namen speichern")
+    |> assert_editor(%{editor | name: String.duplicate("Ö", 40)})
+  end
+
   # Reads the editor shown in the page header.
   defp current_editor(session) do
     unwrap(session, fn view ->

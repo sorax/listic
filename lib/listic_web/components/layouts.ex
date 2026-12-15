@@ -82,6 +82,7 @@ defmodule ListicWeb.Layouts do
         name="editor[name]"
         value={@editor.name}
         required
+        maxlength={Listic.Editor.max_name_length()}
         autocomplete="off"
         class="w-36 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium transition hover:border-zinc-200 focus:border-zinc-300 focus:outline-none focus:ring-2 focus:ring-zinc-200 dark:hover:border-zinc-700 dark:focus:border-zinc-600 dark:focus:ring-zinc-700"
       />

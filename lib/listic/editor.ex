@@ -20,6 +20,13 @@ defmodule Listic.Editor do
   # Tailwind 600 tones: readable as text on white and as cursor colour.
   @palette ~w(#dc2626 #ea580c #ca8a04 #16a34a #0d9488 #2563eb #7c3aed #db2777)
 
+  # The name lives in the session cookie, which holds at most 4 KB.
+  @max_name_length 40
+
+  @doc "Die größte Länge eines Namens in Zeichen."
+  @spec max_name_length() :: pos_integer()
+  def max_name_length, do: @max_name_length
+
   @doc "Die feste Palette der Bearbeiter-Farben."
   @spec palette() :: [String.t()]
   def palette, do: @palette
@@ -27,14 +34,15 @@ defmodule Listic.Editor do
   @doc """
   Gibt dem Bearbeiter einen neuen Namen; ID und Farbe bleiben.
 
-  Leerzeichen am Rand fallen weg. Ein Name, der danach leer ist, wird nicht
-  übernommen.
+  Leerzeichen am Rand fallen weg, und ein längerer Name wird auf
+  `max_name_length/0` Zeichen gekürzt. Ein Name, der danach leer ist, wird
+  nicht übernommen.
   """
   @spec rename(t(), String.t()) :: {:ok, t()} | {:error, :blank}
   def rename(%__MODULE__{} = editor, name) when is_binary(name) do
     case String.trim(name) do
       "" -> {:error, :blank}
-      name -> {:ok, %{editor | name: name}}
+      name -> {:ok, %{editor | name: name |> String.slice(0, @max_name_length) |> String.trim()}}
     end
   end
 
