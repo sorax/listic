@@ -2,8 +2,8 @@
 // Änderungen sofort an, reicht sie einzeln ein und arbeitet fremde
 // Änderungen dazwischen ein.
 
-import {applyChange, transform, wellFormed} from "./core.mjs"
-import {fromWire, toWire} from "./state.mjs"
+import {applyChange, transform, transformCursor, wellFormed} from "./core.mjs"
+import {TITLE, fromWire, isDeleted, textOf, toWire} from "./state.mjs"
 import {composeDeltas} from "./text.mjs"
 
 export class Sync {
@@ -14,6 +14,7 @@ export class Sync {
   #queue = []
   #inFlight = false
   #display = null
+  #cursor = null
 
   constructor({newId = () => globalThis.crypto.randomUUID()} = {}) {
     this.#newId = newId
@@ -32,9 +33,12 @@ export class Sync {
     return toWire(this.#display)
   }
 
-  edit(target, delta) {
+  edit(target, delta, cursor) {
     const change = {type: "text", edits: [{target, delta}]}
     if (!wellFormed(change)) throw new TypeError("Text-Änderung ist fehlerhaft aufgebaut")
+
+    if (cursor !== undefined) this.#cursor = cursor
+    else if (this.#cursor) this.#cursor = transformCursor(this.#cursor, change)
 
     const last = this.#queue.at(-1)
 
@@ -51,6 +55,10 @@ export class Sync {
   }
 
   accepted({revision, id, change}) {
+    if (revision !== this.#revision + 1) {
+      throw new Error(`Revision ${revision} folgt nicht auf ${this.#revision}`)
+    }
+
     this.#confirmed = this.#applyConfirmed(change)
     this.#revision = revision
 
@@ -58,10 +66,20 @@ export class Sync {
       this.#queue.shift()
       this.#inFlight = false
     } else {
-      this.#passThroughQueue(change)
+      const after = this.#passThroughQueue(change)
+      if (this.#cursor) this.#cursor = transformCursor(this.#cursor, after)
     }
 
     this.#refresh()
+  }
+
+  select(cursor) {
+    this.#cursor = cursor
+    this.#refresh()
+  }
+
+  cursor() {
+    return this.#cursor
   }
 
   rejected({id}) {
@@ -127,5 +145,23 @@ export class Sync {
       entry.applies = result.ok
       return result.ok ? result.state : state
     }, this.#confirmed)
+
+    this.#cursor = fitCursor(this.#display, this.#cursor)
   }
+}
+
+// Hält den eigenen Cursor im angezeigten Stand: Gibt es sein Ziel dort nicht
+// oder gilt es als gelöscht, ist er leer; Positionen hinter dem Textende
+// rücken ans Ende. Das betrifft den Fall, dass eine eigene Änderung
+// zurückspringt oder ein voller Stand die Warteschlange verwirft.
+function fitCursor(state, cursor) {
+  if (!cursor) return null
+
+  const text = textOf(state, cursor.target)
+  if (text === undefined || (cursor.target !== TITLE && isDeleted(state, cursor.target))) {
+    return null
+  }
+
+  const fit = (position) => Math.min(position, text.length)
+  return {target: cursor.target, anchor: fit(cursor.anchor), head: fit(cursor.head)}
 }
