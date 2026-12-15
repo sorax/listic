@@ -16,8 +16,13 @@ defmodule Listic.Outlines.Item do
     repo Listic.Repo
 
     references do
-      reference :outline, on_delete: :delete
-      reference :parent, on_delete: :delete
+      reference :outline, on_delete: :delete, index?: true
+
+      # Bewusst ohne Kaskade: Wer einen Eintrag entfernt, entfernt seine
+      # Unter-Einträge ausdrücklich mit (etwa im selben DELETE). Ein Eintrag,
+      # dessen Unter-Einträge noch an ihm hängen, lässt sich nicht stumm
+      # samt ihnen löschen; der Schreibbefehl scheitert stattdessen.
+      reference :parent, index?: true
     end
   end
 
