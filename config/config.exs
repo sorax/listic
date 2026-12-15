@@ -56,6 +56,7 @@ config :spark,
 
 config :listic,
   ecto_repos: [Listic.Repo],
+  ash_domains: [Listic.Outlines],
   generators: [timestamp_type: :utc_datetime]
 
 # Configure the endpoint

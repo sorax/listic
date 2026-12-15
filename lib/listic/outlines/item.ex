@@ -1,0 +1,62 @@
+defmodule Listic.Outlines.Item do
+  @moduledoc """
+  Ein Eintrag einer Liste.
+
+  Der Platz unter den Geschwistern ist `position`, eine ganze Zahl ab 0 innerhalb
+  desselben Elternteils (oder der obersten Ebene). Gelöschte Einträge behalten
+  ihren Platz und zählen mit.
+  """
+  use Ash.Resource,
+    otp_app: :listic,
+    domain: Listic.Outlines,
+    data_layer: AshPostgres.DataLayer
+
+  postgres do
+    table "items"
+    repo Listic.Repo
+
+    references do
+      reference :outline, on_delete: :delete
+      reference :parent, on_delete: :delete
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      accept [:outline_id, :parent_id, :position]
+    end
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :position, :integer do
+      description "Platz unter den Geschwistern, ab 0"
+      allow_nil? false
+      constraints min: 0
+    end
+
+    attribute :text, :string do
+      allow_nil? false
+      default ""
+      constraints allow_empty?: true, trim?: false
+    end
+
+    attribute :checked, :boolean do
+      allow_nil? false
+      default false
+    end
+
+    attribute :deleted_at, :utc_datetime_usec
+  end
+
+  relationships do
+    belongs_to :outline, Listic.Outlines.Outline do
+      allow_nil? false
+    end
+
+    belongs_to :parent, __MODULE__
+  end
+end
