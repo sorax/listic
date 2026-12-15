@@ -1,0 +1,50 @@
+defmodule Listic.Editor do
+  @moduledoc """
+  Ein Bearbeiter: eine Person, die für die anderen an Name und Farbe
+  erkennbar ist.
+
+  Bis zur Anmeldung über Keycloak bekommt jeder Besucher einen zufälligen
+  Bearbeiter mit deutschem Vornamen und einer Farbe aus einer festen Palette.
+  """
+
+  @enforce_keys [:id, :name, :color]
+  defstruct [:id, :name, :color]
+
+  @type t :: %__MODULE__{id: String.t(), name: String.t(), color: String.t()}
+
+  @names ~w(
+    Anna Ben Clara David Emil Frieda Greta Hannes Ida Jonas Karla Lotte
+    Lukas Mathilde Mia Noah Oskar Paula Rosa Simon Thea Till Vera Wilhelm
+  )
+
+  # Tailwind 600 tones: readable as text on white and as cursor colour.
+  @palette ~w(#dc2626 #ea580c #ca8a04 #16a34a #0d9488 #2563eb #7c3aed #db2777)
+
+  @doc "Die feste Palette der Bearbeiter-Farben."
+  @spec palette() :: [String.t()]
+  def palette, do: @palette
+
+  @doc """
+  Gibt dem Bearbeiter einen neuen Namen; ID und Farbe bleiben.
+
+  Leerzeichen am Rand fallen weg. Ein Name, der danach leer ist, wird nicht
+  übernommen.
+  """
+  @spec rename(t(), String.t()) :: {:ok, t()} | {:error, :blank}
+  def rename(%__MODULE__{} = editor, name) when is_binary(name) do
+    case String.trim(name) do
+      "" -> {:error, :blank}
+      name -> {:ok, %{editor | name: name}}
+    end
+  end
+
+  @doc "Ein neuer Bearbeiter mit zufälliger ID, zufälligem Namen und zufälliger Farbe."
+  @spec random() :: t()
+  def random do
+    %__MODULE__{
+      id: Ecto.UUID.generate(),
+      name: Enum.random(@names),
+      color: Enum.random(@palette)
+    }
+  end
+end

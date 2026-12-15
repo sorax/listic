@@ -24,7 +24,7 @@ defmodule ListicWeb.OutlineLive.Index do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash}>
+    <Layouts.app flash={@flash} current_editor={@current_editor} return_to={~p"/"}>
       <div class="flex items-center justify-between gap-4">
         <h1 class="text-2xl font-semibold tracking-tight">{gettext("Lists")}</h1>
         <button
