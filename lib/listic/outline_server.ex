@@ -25,13 +25,44 @@ defmodule Listic.OutlineServer do
     ist gekommen oder gegangen.
 
   Angenommene Änderungen bleiben mindestens 60 Sekunden im Verlauf, damit
-  später eintreffende Änderungen an ihnen nachgezogen werden können
-  (`config :listic, Listic.OutlineServer, history_ms: 60_000`).
+  später eintreffende Änderungen an ihnen nachgezogen werden können.
+
+  ## Speichern
+
+  Der Listen-Prozess schreibt seinen Stand über `Listic.OutlineStore` nach
+  Postgres: 2 Sekunden nach der letzten Änderung, bei andauernden Änderungen
+  spätestens 5 Sekunden nach der ersten ungeschriebenen, sofort, wenn die
+  letzte Verbindung geht, und beim geordneten Herunterfahren. Schlägt das
+  Schreiben fehl, bleibt der Stand ungeschrieben, und der Prozess versucht es
+  alle 5 Sekunden erneut. Scheitert das Schreiben beim Herunterfahren, ist der
+  ungeschriebene Stand verloren; das Log meldet es als Fehler.
+
+  Er beendet sich, wenn 60 Sekunden lang keine Verbindung besteht und alles
+  geschrieben ist. Bis dahin bleiben Prozess-Kennung und Verlauf erhalten.
+
+  Jeder Schreibversuch meldet das Telemetrie-Ereignis
+  `[:listic, :outline_server, :save]` mit den Metadaten `outline_id` und
+  `result` (`:ok` oder `{:error, error}`).
+
+  ## Einstellungen
+
+  Alle Zeiten in Millisekunden, mit ihren Standardwerten:
+
+      config :listic, Listic.OutlineServer,
+        history_ms: 60_000,
+        save_delay_ms: 2_000,
+        save_max_delay_ms: 5_000,
+        save_retry_ms: 5_000,
+        idle_ms: 60_000
+
+  Ein Listen-Prozess liest sie bei seinem Start.
   """
   use GenServer, restart: :temporary
 
+  require Logger
+
   alias Listic.Editor
-  alias Listic.Outlines
+  alias Listic.OutlineStore
   alias Listic.Sync
   alias Listic.Sync.State
 
@@ -111,7 +142,7 @@ defmodule Listic.OutlineServer do
   end
 
   defp start(outline_id) do
-    with {:ok, state} <- load(outline_id) do
+    with {:ok, state} <- OutlineStore.load(outline_id) do
       case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {outline_id, state}}) do
         {:ok, server} -> {:ok, server}
         {:error, {:already_started, server}} -> {:ok, server}
@@ -128,50 +159,42 @@ defmodule Listic.OutlineServer do
 
   @impl GenServer
   def init({outline_id, state}) do
+    # Damit `terminate/2` beim geordneten Herunterfahren schreiben kann.
+    Process.flag(:trap_exit, true)
+
     {:ok,
      %{
        outline_id: outline_id,
        process: Ecto.UUID.generate(),
        revision: 0,
        state: state,
+       written: state,
+       changed_at: nil,
+       save_due: nil,
+       save_timer: nil,
+       retrying: false,
+       idle_timer: nil,
        history: [],
-       history_ms: history_ms(),
+       config: config(),
        connections: %{}
      }}
   end
 
-  defp history_ms do
-    :listic |> Application.get_env(__MODULE__, []) |> Keyword.get(:history_ms, 60_000)
-  end
+  defp config do
+    config = Application.get_env(:listic, __MODULE__, [])
 
-  defp load(outline_id) do
-    case Outlines.get_outline(outline_id, load: [:items]) do
-      {:ok, outline} -> {:ok, to_state(outline)}
-      {:error, %Ash.Error.Invalid{}} -> {:error, :not_found}
-      {:error, error} -> raise error
-    end
-  end
-
-  defp to_state(outline) do
-    items =
-      outline.items
-      |> Enum.sort_by(& &1.position)
-      |> Enum.map(
-        &%{
-          id: &1.id,
-          parent: &1.parent_id,
-          text: &1.text,
-          checked: &1.checked,
-          deleted: &1.deleted_at != nil
-        }
-      )
-
-    State.new(outline.title, items)
+    %{
+      history_ms: Keyword.get(config, :history_ms, 60_000),
+      save_delay_ms: Keyword.get(config, :save_delay_ms, 2_000),
+      save_max_delay_ms: Keyword.get(config, :save_max_delay_ms, 5_000),
+      save_retry_ms: Keyword.get(config, :save_retry_ms, 5_000),
+      idle_ms: Keyword.get(config, :idle_ms, 60_000)
+    }
   end
 
   @impl GenServer
   def handle_call({:join, editor}, {pid, _tag}, server) do
-    server = remove_connection(server, pid)
+    server = server |> cancel_idle_timer() |> remove_connection(pid)
     id = Ecto.UUID.generate()
     connection = %{id: id, pid: pid, editor: editor, monitor: Process.monitor(pid)}
     broadcast(server, {:joined, public(server, connection)})
@@ -198,12 +221,136 @@ defmodule Listic.OutlineServer do
   end
 
   def handle_cast({:leave, pid}, server) do
-    {:noreply, remove_connection(server, pid)}
+    {:noreply, leave_connection(server, pid)}
   end
 
   @impl GenServer
   def handle_info({:DOWN, _ref, :process, pid, _reason}, server) do
-    {:noreply, remove_connection(server, pid)}
+    {:noreply, leave_connection(server, pid)}
+  end
+
+  def handle_info({:timeout, timer, :save}, %{save_timer: timer} = server) do
+    server |> save() |> continue()
+  end
+
+  def handle_info({:timeout, timer, :idle}, %{idle_timer: timer} = server) do
+    continue(%{server | idle_timer: :expired})
+  end
+
+  # Ein Zeitgeber, den der Prozess schon ersetzt hat, kann noch zugestellt
+  # werden; er zählt nicht mehr.
+  def handle_info({:timeout, _stale, _event}, server), do: {:noreply, server}
+
+  # Beim Beenden gibt es keinen weiteren Versuch: Scheitert das Schreiben,
+  # ist der ungeschriebene Stand verloren.
+  @impl GenServer
+  def terminate(_reason, %{changed_at: nil}), do: :ok
+
+  def terminate(_reason, server) do
+    result = attempt_save(server)
+
+    with {:error, error} <- result do
+      Logger.error(
+        "Schreiben der Liste #{server.outline_id} beim Beenden fehlgeschlagen, " <>
+          "der ungeschriebene Stand ist verloren: #{describe(error)}"
+      )
+    end
+
+    report_save(server, result)
+    :ok
+  end
+
+  # Geht die letzte Verbindung, schreibt der Prozess sofort.
+  defp leave_connection(server, pid) do
+    server = remove_connection(server, pid)
+
+    if server.connections == %{},
+      do: server |> save() |> start_idle_timer(),
+      else: server
+  end
+
+  # Ohne Verbindung beendet sich der Prozess nach `idle_ms`.
+  defp start_idle_timer(server) do
+    server = cancel_idle_timer(server)
+    %{server | idle_timer: :erlang.start_timer(server.config.idle_ms, self(), :idle)}
+  end
+
+  defp cancel_idle_timer(server) do
+    if is_reference(server.idle_timer), do: :erlang.cancel_timer(server.idle_timer)
+    %{server | idle_timer: nil}
+  end
+
+  # Der Prozess beendet sich, wenn die Frist ohne Verbindung abgelaufen und
+  # alles geschrieben ist.
+  defp continue(%{idle_timer: :expired, changed_at: nil} = server), do: {:stop, :normal, server}
+  defp continue(server), do: {:noreply, server}
+
+  # Schreibt, was seit dem letzten Schreiben geändert wurde. Schlägt das fehl,
+  # bleibt es ungeschrieben, und der Prozess versucht es nach `save_retry_ms`
+  # erneut, ohne dass neue Änderungen den Versuch vorziehen.
+  defp save(%{changed_at: nil} = server), do: server
+
+  defp save(server) do
+    server = cancel_save_timer(server)
+    result = attempt_save(server)
+
+    case result do
+      :ok ->
+        report_save(server, result)
+        %{server | written: server.state, changed_at: nil, save_due: nil, retrying: false}
+
+      {:error, error} ->
+        Logger.warning(
+          "Schreiben der Liste #{server.outline_id} fehlgeschlagen, neuer Versuch in " <>
+            "#{server.config.save_retry_ms} ms: #{describe(error)}"
+        )
+
+        report_save(server, result)
+        %{schedule_save(server, server.config.save_retry_ms) | retrying: true}
+    end
+  end
+
+  # Das Telemetrie-Ereignis folgt dem Logeintrag, damit wer darauf wartet,
+  # auch die Warnung schon vorfindet.
+  defp report_save(server, result) do
+    :telemetry.execute([:listic, :outline_server, :save], %{}, %{
+      outline_id: server.outline_id,
+      result: result
+    })
+  end
+
+  defp attempt_save(server) do
+    OutlineStore.save(server.outline_id, server.written, server.state, server.changed_at)
+  rescue
+    exception -> {:error, exception}
+  catch
+    :exit, reason -> {:error, reason}
+  end
+
+  defp describe(error) when is_exception(error), do: Exception.message(error)
+  defp describe(error), do: inspect(error)
+
+  # Geschrieben wird `save_delay_ms` nach der letzten Änderung, spätestens aber
+  # `save_max_delay_ms` nach der ersten ungeschriebenen.
+  defp mark_changed(server, now) do
+    due = server.save_due || now + server.config.save_max_delay_ms
+    server = %{server | changed_at: DateTime.utc_now(), save_due: due}
+
+    if server.retrying,
+      do: server,
+      else: schedule_save(server, max(0, min(server.config.save_delay_ms, due - now)))
+  end
+
+  defp schedule_save(server, delay) do
+    server = cancel_save_timer(server)
+    %{server | save_timer: :erlang.start_timer(delay, self(), :save)}
+  end
+
+  defp cancel_save_timer(%{save_timer: nil} = server), do: server
+
+  defp cancel_save_timer(server) do
+    :erlang.cancel_timer(server.save_timer)
+    %{server | save_timer: nil}
   end
 
   defp submit_change(server, connection, submission) do
@@ -256,10 +403,11 @@ defmodule Listic.OutlineServer do
     history =
       Enum.take_while(
         [%{revision: revision, change: change, at: now} | server.history],
-        &(now - &1.at < server.history_ms)
+        &(now - &1.at < server.config.history_ms)
       )
 
-    server = %{server | revision: revision, state: state, history: history}
+    server =
+      mark_changed(%{server | revision: revision, state: state, history: history}, now)
 
     broadcast(
       server,

@@ -32,6 +32,11 @@ defmodule Listic.Outlines.Item do
     create :create do
       accept [:outline_id, :parent_id, :position]
     end
+
+    update :save do
+      description "Schreibt den Stand eines Eintrags aus dem Listen-Prozess."
+      accept [:text]
+    end
   end
 
   attributes do

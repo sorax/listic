@@ -24,6 +24,24 @@ defmodule Listic.Outlines.Outline do
       transaction? true
       change Listic.Outlines.Outline.Changes.CreateFirstItem
     end
+
+    update :save do
+      description """
+      Schreibt den Stand eines Listen-Prozesses in einer Transaktion: Titel,
+      Zeitpunkt der letzten Änderung und die geänderten Einträge.
+      """
+
+      accept [:title, :changed_at]
+      require_atomic? false
+
+      argument :items, {:array, :map} do
+        description "Die geänderten Einträge, je mit `id` und den neuen Werten."
+        allow_nil? false
+        default []
+      end
+
+      change Listic.Outlines.Outline.Changes.SaveItems
+    end
   end
 
   attributes do

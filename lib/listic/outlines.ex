@@ -9,6 +9,7 @@ defmodule Listic.Outlines do
       define :list_outlines, action: :list
       define :get_outline, action: :read, get_by: [:id]
       define :create_outline, action: :create
+      define :save_outline, action: :save
     end
 
     resource Listic.Outlines.Item

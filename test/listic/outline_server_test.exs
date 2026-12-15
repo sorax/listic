@@ -227,6 +227,9 @@ defmodule Listic.OutlineServerTest do
       submit(alice, "k1", 0, text("title", [%{"insert" => "zwei\nZeilen"}]))
       assert next_event(alice) == {:rejected, %{id: "k1", reason: :line_break}}
 
+      submit(alice, "k1b", 0, insert("title", 0, <<0>>))
+      assert next_event(alice) == {:rejected, %{id: "k1b", reason: :nul_character}}
+
       submit(alice, "k2", 0, text(Ecto.UUID.generate(), [%{"insert" => "x"}]))
       assert next_event(alice) == {:rejected, %{id: "k2", reason: :unknown_item}}
 
