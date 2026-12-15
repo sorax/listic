@@ -7,6 +7,9 @@ defmodule Listic.OutlineServerSaveTest do
 
   alias Listic.Editor
   alias Listic.Outlines
+  alias Listic.Outlines.Item
+  alias Listic.Outlines.Outline
+  alias Listic.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
@@ -95,6 +98,133 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "Herunterfahren und Neustart" do
+    test "beim geordneten Herunterfahren wird geschrieben" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+
+      :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, alice.joined.server)
+
+      assert_saved(outline)
+      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+    end
+
+    test "nach Beenden und Neustart liefert das Beitreten denselben Stand mit neuer Prozess-Kennung" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [item] = load_items(outline)
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      submit(alice, "k2", 1, insert(item.id, 0, "Brot"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      assert {:accepted, %{revision: 2}} = next_event(alice)
+      before = connect(outline.id, @bob).joined
+
+      :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, before.server)
+      after_restart = connect(outline.id, @bob).joined
+
+      assert after_restart.server != before.server
+      assert after_restart.process != before.process
+      assert after_restart.revision == 0
+      assert State.to_wire(after_restart.state) == State.to_wire(before.state)
+
+      assert %{"title" => "Einkauf", "items" => [%{"text" => "Brot"}]} =
+               State.to_wire(before.state)
+    end
+  end
+
+  describe "wenn das Schreiben fehlschlägt" do
+    # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
+    # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.
+    @tag :capture_log
+    test "bleibt der Stand ungeschrieben, der Prozess versucht es erneut und beendet sich erst danach" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never, save_retry_ms: 10, idle_ms: 0)
+      outline = Outlines.create_outline!()
+      [item] = load_items(outline)
+      alice = connect(outline.id, @alice)
+      server = alice.joined.server
+      ref = Process.monitor(server)
+
+      submit(alice, "k1", 0, insert(item.id, 0, "Milch"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+
+      Repo.query!("DELETE FROM outlines WHERE id = $1", [Ecto.UUID.dump!(outline.id)])
+      send(alice.pid, :leave)
+
+      assert_save_failed(outline)
+      assert_save_failed(outline)
+      refute_received {:DOWN, ^ref, :process, ^server, _reason}
+
+      Ash.Seed.seed!(Outline, %{id: outline.id, changed_at: outline.changed_at})
+      Ash.Seed.seed!(Item, %{id: item.id, outline_id: outline.id, position: 0})
+
+      assert_saved(outline)
+      assert_receive {:DOWN, ^ref, :process, ^server, :normal}
+      assert [%{text: "Milch"}] = load_items(outline)
+    end
+  end
+
+  describe "Ende des Prozesses" do
+    test "ohne Verbindung und mit geschriebenem Stand beendet sich der Prozess nach Ablauf der Frist" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: 10)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      server = alice.joined.server
+      ref = Process.monitor(server)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      send(alice.pid, :leave)
+
+      assert_saved(outline)
+      assert_receive {:DOWN, ^ref, :process, ^server, :normal}
+    end
+
+    test "wer vor Ablauf der Frist wieder beitritt, findet dieselbe Prozess-Kennung und den Verlauf vor" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: @never)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      send(alice.pid, :leave)
+      assert_saved(outline)
+
+      bob = connect(outline.id, @bob)
+      assert bob.joined.server == alice.joined.server
+      assert bob.joined.process == alice.joined.process
+      assert bob.joined.revision == 1
+
+      # Der Verlauf reicht noch bis Revision 0 zurück.
+      submit(bob, "k2", 0, insert("title", 0, "Mein "))
+      assert {:accepted, %{revision: 2, id: "k2"}} = next_event(bob)
+    end
+
+    test "tritt jemand vor Ablauf der Frist wieder bei, beendet sich der Prozess nicht" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: 300)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      server = alice.joined.server
+      ref = Process.monitor(server)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      send(alice.pid, :leave)
+      # Geschrieben wird, sobald die letzte Verbindung gegangen ist.
+      assert_saved(outline)
+
+      bob = connect(outline.id, @bob)
+      assert bob.joined.server == server
+
+      refute_receive {:DOWN, ^ref, :process, ^server, _reason}, 500
+    end
+  end
+
   defp configure(options) do
     current = Application.get_env(:listic, Listic.OutlineServer, [])
     Application.put_env(:listic, Listic.OutlineServer, Keyword.merge(current, options))
@@ -121,6 +251,11 @@ defmodule Listic.OutlineServerSaveTest do
         assert {:accepted, %{revision: next}} = next_event(connection)
         type_until_saved(connection, outline, next)
     end
+  end
+
+  defp assert_save_failed(outline) do
+    id = outline.id
+    assert_receive {:saved, %{outline_id: ^id, result: {:error, _error}}}
   end
 
   defp load_items(outline), do: Outlines.get_outline!(outline.id, load: [:items]).items
