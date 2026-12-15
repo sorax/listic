@@ -291,6 +291,27 @@ defmodule Listic.OutlineServerTest do
       submit(alice, "k4", 0, insert("title", 0, "x"))
       assert {:accepted, %{revision: 1, id: "k4"}} = next_event(alice)
     end
+
+    test "eine Einreichung nach dem Verlassen wird still verworfen" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      send(bob.pid, :leave)
+      assert next_event(alice) == {:left, %{id: bob.joined.connection}}
+
+      submit(bob, "k1", 0, insert("title", 0, "zu spät"))
+
+      # Bob tritt danach erneut bei; der Prozess hat die Einreichung also schon
+      # gesehen, sie aber weder angenommen noch abgelehnt.
+      send(bob.pid, {:join, outline.id, @bob})
+      assert_receive {:joined, pid, rejoined} when pid == bob.pid
+      assert rejoined.revision == 0
+      assert rejoined.server == alice.joined.server
+      assert next_event(alice) == {:joined, %{id: rejoined.connection, editor: @bob, cursor: nil}}
+      refute_received {:stream, ^pid, _event}
+    end
   end
 
   # Lässt `count` Prozesse möglichst zur selben Zeit beitreten.
