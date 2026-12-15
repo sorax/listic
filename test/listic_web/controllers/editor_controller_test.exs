@@ -1,7 +1,14 @@
 defmodule ListicWeb.EditorControllerTest do
   use ListicWeb.ConnCase, async: true
 
-  for return_to <- ["//example.com", "https://example.com/", "/\\example.com", nil] do
+  for return_to <- [
+        "//example.com",
+        "https://example.com/",
+        "/\\example.com",
+        "/%09/example.com",
+        "/\t/example.com",
+        nil
+      ] do
     test "führt nach dem Ändern des Namens bei #{inspect(return_to)} zur Übersicht", %{conn: conn} do
       conn =
         conn

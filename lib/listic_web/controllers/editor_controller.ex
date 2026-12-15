@@ -22,11 +22,15 @@ defmodule ListicWeb.EditorController do
     end
   end
 
-  # Only paths on this site; anything else goes to the overview.
-  defp return_path(path) when is_binary(path) do
-    case Phoenix.URL.classify_local_path(path) do
-      :ok -> path
-      {:error, _reason} -> ~p"/"
+  # Only paths on this site; anything else goes to the overview. A second
+  # leading slash, backslashes, tabs, line breaks and an encoded tab would let a
+  # browser resolve the path to another host.
+  defp return_path("/" <> rest = path) do
+    if String.starts_with?(rest, "/") or
+         String.contains?(path, ["\\", "\t", "\n", "\r", "%09"]) do
+      ~p"/"
+    else
+      path
     end
   end
 
