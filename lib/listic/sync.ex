@@ -38,6 +38,8 @@ defmodule Listic.Sync do
   - `:length_mismatch`: Ein Delta reicht über das Textende hinaus.
   - `:split_surrogate`: Eine Position durchschneidet ein Zeichen aus zwei UTF-16-Einheiten.
   - `:line_break`: Ein Text enthielte danach einen Zeilenumbruch.
+  - `:nul_character`: Ein Text enthielte danach ein NUL-Zeichen, das Postgres
+    nicht speichern kann.
   """
   @type reason ::
           :malformed
@@ -46,6 +48,7 @@ defmodule Listic.Sync do
           | :length_mismatch
           | :split_surrogate
           | :line_break
+          | :nul_character
 
   @doc """
   Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu

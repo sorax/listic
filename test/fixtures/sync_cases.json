@@ -121,6 +121,18 @@
       "rejected": "line_break"
     },
     {
+      "name": "Abgelehnt: Einfügen eines NUL-Zeichens",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x\u0000y"}]}]},
+      "rejected": "nul_character"
+    },
+    {
+      "name": "Abgelehnt: Einfügen eines NUL-Zeichens in den Titel",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": ""}]},
+      "change": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "\u0000"}]}]},
+      "rejected": "nul_character"
+    },
+    {
       "name": "Abgelehnt: retain endet mitten in einem Zeichen aus zwei UTF-16-Einheiten",
       "state": {"title": "", "items": [{"id": "a", "text": "a😀b"}]},
       "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x"}]}]},

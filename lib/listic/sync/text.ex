@@ -33,17 +33,21 @@ defmodule Listic.Sync.Text do
   Abgelehnt wird, wenn das Delta über das Textende hinausreicht
   (`:length_mismatch`), eine Position ein Zeichen aus zwei UTF-16-Einheiten
   durchschneidet (`:split_surrogate`) oder das Ergebnis einen Zeilenumbruch
-  enthält (`:line_break`).
+  (`:line_break`) oder ein NUL-Zeichen (`:nul_character`) enthält. Ein
+  NUL-Zeichen kann Postgres in Text nicht speichern.
   """
   @spec apply_delta(String.t(), delta()) ::
-          {:ok, String.t()} | {:error, :length_mismatch | :split_surrogate | :line_break}
+          {:ok, String.t()}
+          | {:error, :length_mismatch | :split_surrogate | :line_break | :nul_character}
   def apply_delta(text, delta) do
     with {:ok, units} <- walk(delta, utf16(text), []) do
       result = :unicode.characters_to_binary(units, :utf16, :utf8)
 
-      if String.contains?(result, ["\n", "\r"]),
-        do: {:error, :line_break},
-        else: {:ok, result}
+      cond do
+        String.contains?(result, ["\n", "\r"]) -> {:error, :line_break}
+        String.contains?(result, <<0>>) -> {:error, :nul_character}
+        true -> {:ok, result}
+      end
     end
   end
 
