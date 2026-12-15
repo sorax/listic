@@ -65,6 +65,39 @@ defmodule Listic.OutlineServerTest do
       assert Registry.lookup(Listic.OutlineRegistry, unknown) == []
       assert Registry.lookup(Listic.OutlineRegistry, "keine-uuid") == []
     end
+
+    test "gleichzeitige Verbindungen zu einer noch nicht laufenden Liste erreichen denselben Prozess" do
+      outline = Outlines.create_outline!()
+
+      results = join_at_once(outline.id, 8)
+
+      assert [{:ok, %{server: server}} | _rest] = results
+      assert Enum.all?(results, &match?({:ok, %{server: ^server}}, &1))
+    end
+
+    test "gleichzeitige Verbindungen zu einer unbekannten Liste bekommen alle den Fehler" do
+      unknown = Ecto.UUID.generate()
+
+      assert join_at_once(unknown, 8) == List.duplicate({:error, :not_found}, 8)
+      assert Registry.lookup(Listic.OutlineRegistry, unknown) == []
+    end
+
+    test "endet der Listen-Prozess, während eine Verbindung beitritt, startet das Beitreten einen neuen" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      server = alice.joined.server
+
+      # Der Prozess nimmt das Beitreten an, beantwortet es aber nicht mehr.
+      :sys.suspend(server)
+      :erlang.trace(server, true, [:receive])
+      joining = Task.async(fn -> OutlineServer.join(outline.id, @bob) end)
+      assert_receive {:trace, ^server, :receive, {:"$gen_call", _from, {:join, @bob}}}
+      GenServer.stop(server)
+
+      assert {:ok, joined} = Task.await(joining)
+      assert joined.server != server
+      assert [%{editor: @bob}] = joined.connections
+    end
   end
 
   describe "Verbindungen kommen und gehen" do
@@ -258,6 +291,21 @@ defmodule Listic.OutlineServerTest do
       submit(alice, "k4", 0, insert("title", 0, "x"))
       assert {:accepted, %{revision: 1, id: "k4"}} = next_event(alice)
     end
+  end
+
+  # Lässt `count` Prozesse möglichst zur selben Zeit beitreten.
+  defp join_at_once(outline_id, count) do
+    tasks =
+      for _index <- 1..count do
+        Task.async(fn ->
+          receive do
+            :go -> OutlineServer.join(outline_id, @alice)
+          end
+        end)
+      end
+
+    Enum.each(tasks, &send(&1.pid, :go))
+    Task.await_many(tasks)
   end
 
   defp connection(%{joined: joined}, editor),

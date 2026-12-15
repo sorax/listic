@@ -37,6 +37,7 @@ defmodule Listic.OutlineServer do
 
   @registry Listic.OutlineRegistry
   @supervisor Listic.OutlineSupervisor
+  @join_attempts 3
 
   @typedoc "Eine Verbindung, wie sie Beitreten und der Strom nennen."
   @type connection :: %{id: String.t(), editor: Editor.t(), cursor: State.cursor() | nil}
@@ -55,15 +56,32 @@ defmodule Listic.OutlineServer do
   Tritt der Liste als Verbindung bei; die Verbindung ist der aufrufende
   Prozess.
 
-  Startet den Listen-Prozess bei Bedarf und lädt dabei den Stand aus der
-  Datenbank. Eine unbekannte Listen-ID ergibt `{:error, :not_found}`.
+  Startet den Listen-Prozess bei Bedarf. Den Stand lädt dabei der aufrufende
+  Prozess aus der Datenbank, damit ein langsames Laden nicht den Start
+  anderer Listen aufhält. Eine unbekannte Listen-ID ergibt
+  `{:error, :not_found}`; andere Fehler beim Laden werden ausgelöst.
+
+  Endet der Listen-Prozess, während die Verbindung beitritt, startet das
+  Beitreten einen neuen.
   """
   @spec join(String.t(), Editor.t()) :: {:ok, joined()} | {:error, :not_found}
-  def join(outline_id, %Editor{} = editor) do
+  def join(outline_id, %Editor{} = editor), do: join(outline_id, editor, @join_attempts)
+
+  defp join(outline_id, editor, attempts) do
     with {:ok, server} <- ensure_started(outline_id) do
-      GenServer.call(server, {:join, editor})
+      try do
+        GenServer.call(server, {:join, editor})
+      catch
+        :exit, {reason, {GenServer, :call, _args}} = exit ->
+          if attempts > 1 and ended?(reason),
+            do: join(outline_id, editor, attempts - 1),
+            else: exit(exit)
+      end
     end
   end
+
+  defp ended?(reason),
+    do: reason in [:noproc, :normal, :shutdown] or match?({:shutdown, _}, reason)
 
   @doc """
   Reicht eine Änderung ein: mit der Kennung, die der Absender vergibt, der
@@ -83,50 +101,43 @@ defmodule Listic.OutlineServer do
   @spec leave(pid()) :: :ok
   def leave(server), do: GenServer.cast(server, {:leave, self()})
 
+  # `GenServer.whereis/1` übergeht anders als `Registry.lookup/2` einen schon
+  # beendeten Prozess, den die Registry noch nicht ausgetragen hat.
   defp ensure_started(outline_id) do
-    case Registry.lookup(@registry, outline_id) do
-      [{server, _value}] -> {:ok, server}
-      [] -> start(outline_id)
+    case GenServer.whereis(name(outline_id)) do
+      server when is_pid(server) -> {:ok, server}
+      nil -> start(outline_id)
     end
   end
 
   defp start(outline_id) do
-    # Wie bei `Task` kennt der neue Prozess den Prozess, für den er startet.
-    # So findet etwa die Datenbank-Sandbox der Tests die Verbindung des Tests.
-    callers = [self() | Process.get(:"$callers", [])]
-
-    case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {outline_id, callers}}) do
-      {:ok, server} -> {:ok, server}
-      {:error, {:already_started, server}} -> {:ok, server}
-      :ignore -> {:error, :not_found}
+    with {:ok, state} <- load(outline_id) do
+      case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {outline_id, state}}) do
+        {:ok, server} -> {:ok, server}
+        {:error, {:already_started, server}} -> {:ok, server}
+      end
     end
   end
 
+  defp name(outline_id), do: {:via, Registry, {@registry, outline_id}}
+
   @doc false
-  def start_link({outline_id, _callers} = arg) do
-    GenServer.start_link(__MODULE__, arg, name: {:via, Registry, {@registry, outline_id}})
+  def start_link({outline_id, _state} = arg) do
+    GenServer.start_link(__MODULE__, arg, name: name(outline_id))
   end
 
   @impl GenServer
-  def init({outline_id, callers}) do
-    Process.put(:"$callers", callers)
-
-    case load(outline_id) do
-      {:ok, state} ->
-        {:ok,
-         %{
-           outline_id: outline_id,
-           process: Ecto.UUID.generate(),
-           revision: 0,
-           state: state,
-           history: [],
-           history_ms: history_ms(),
-           connections: %{}
-         }}
-
-      :not_found ->
-        :ignore
-    end
+  def init({outline_id, state}) do
+    {:ok,
+     %{
+       outline_id: outline_id,
+       process: Ecto.UUID.generate(),
+       revision: 0,
+       state: state,
+       history: [],
+       history_ms: history_ms(),
+       connections: %{}
+     }}
   end
 
   defp history_ms do
@@ -136,7 +147,8 @@ defmodule Listic.OutlineServer do
   defp load(outline_id) do
     case Outlines.get_outline(outline_id, load: [:items]) do
       {:ok, outline} -> {:ok, to_state(outline)}
-      {:error, %Ash.Error.Invalid{}} -> :not_found
+      {:error, %Ash.Error.Invalid{}} -> {:error, :not_found}
+      {:error, error} -> raise error
     end
   end
 

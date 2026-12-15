@@ -28,8 +28,8 @@ defmodule Listic.ConnectionHelpers do
   end
 
   defp run_connection(test, outline_id, editor) do
-    # Der Listen-Prozess nutzt die Datenbankverbindung des Tests, wenn diese
-    # Verbindung ihn startet.
+    # Beim Beitreten lädt die Verbindung den Stand über die
+    # Datenbankverbindung des Tests.
     Process.put(:"$callers", [test])
     {:ok, joined} = OutlineServer.join(outline_id, editor)
     send(test, {:joined, self(), joined})
