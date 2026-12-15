@@ -79,6 +79,36 @@ defmodule Listic.OutlineServerSaveTest do
       assert Outlines.get_outline!(outline.id).title =~ ~r/^x+$/
     end
 
+    test "der Abstand beginnt mit jeder Änderung neu" do
+      configure(save_delay_ms: 100, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      # Alice tippt ohne Pause dreimal so lange, wie der Abstand dauert.
+      typed = type_for(alice, outline, 0, System.monotonic_time(:millisecond) + 300)
+
+      assert_saved(outline, 1_000)
+      assert Outlines.get_outline!(outline.id).title == String.duplicate("x", typed)
+    end
+
+    test "nach einem Schreiben zählt der Höchstabstand ab der nächsten Änderung neu" do
+      configure(save_delay_ms: @never, save_max_delay_ms: 50, idle_ms: @never)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert("title", 0, "Ein"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      assert_saved(outline)
+
+      submitted = System.monotonic_time(:millisecond)
+      submit(alice, "k2", 1, insert("title", 3, "kauf"))
+      assert {:accepted, %{revision: 2}} = next_event(alice)
+      assert_saved(outline)
+
+      assert System.monotonic_time(:millisecond) - submitted >= 50
+      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+    end
+
     test "geht die letzte Verbindung, wird sofort geschrieben" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
       outline = Outlines.create_outline!()
@@ -95,6 +125,37 @@ defmodule Listic.OutlineServerSaveTest do
 
       send(alice.pid, :leave)
       assert_saved(outline)
+      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+    end
+  end
+
+  describe "was geschrieben wird" do
+    test "nur die seit dem letzten Schreiben geänderten Einträge" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      second = Ash.Seed.seed!(Item, %{outline_id: outline.id, position: 1})
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert(second.id, 0, "Brot"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      # Ein Text, den der Listen-Prozess nicht kennt; schreibt er den ersten
+      # Eintrag mit, ist er überschrieben.
+      put_text(first, "unberührt")
+      send(alice.pid, :leave)
+      assert_saved(outline)
+
+      assert texts(outline) == %{first.id => "unberührt", second.id => "Brot"}
+
+      # Im zweiten Schreiben gilt der zweite Eintrag als geschrieben.
+      put_text(second, "unberührt")
+      bob = connect(outline.id, @bob)
+      submit(bob, "k2", 1, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 2}} = next_event(bob)
+      send(bob.pid, :leave)
+      assert_saved(outline)
+
+      assert texts(outline) == %{first.id => "unberührt", second.id => "unberührt"}
       assert Outlines.get_outline!(outline.id).title == "Einkauf"
     end
   end
@@ -193,6 +254,26 @@ defmodule Listic.OutlineServerSaveTest do
       Ash.Seed.seed!(Item, %{id: item.id, outline_id: outline.id, position: 0})
     end
 
+    @tag :capture_log
+    test "neue Änderungen ziehen den nächsten Versuch nicht vor" do
+      configure(save_delay_ms: 10, save_max_delay_ms: @never, save_retry_ms: @never)
+      outline = Outlines.create_outline!()
+      [item] = load_items(outline)
+      alice = connect(outline.id, @alice)
+      Repo.query!("DELETE FROM items WHERE id = $1", [Ecto.UUID.dump!(item.id)])
+
+      submit(alice, "k1", 0, insert(item.id, 0, "Milch"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      assert_save_failed(outline)
+
+      submit(alice, "k2", 1, insert(item.id, 5, "reis"))
+      assert {:accepted, %{revision: 2}} = next_event(alice)
+      refute_receive {:saved, _metadata}, 100
+
+      # Am Testende schreibt der Prozess noch einmal; dafür muss der Eintrag da sein.
+      Ash.Seed.seed!(Item, %{id: item.id, outline_id: outline.id, position: 0})
+    end
+
     test "beim Herunterfahren meldet das Log, dass der ungeschriebene Stand verloren ist" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
       outline = Outlines.create_outline!()
@@ -277,9 +358,9 @@ defmodule Listic.OutlineServerSaveTest do
   defp restore_env(nil), do: Application.delete_env(:listic, Listic.OutlineServer)
   defp restore_env(previous), do: Application.put_env(:listic, Listic.OutlineServer, previous)
 
-  defp assert_saved(outline) do
+  defp assert_saved(outline, timeout \\ 100) do
     id = outline.id
-    assert_receive {:saved, %{outline_id: ^id, result: :ok}}
+    assert_receive {:saved, %{outline_id: ^id, result: :ok}}, timeout
   end
 
   # Reicht ein Zeichen nach dem anderen ein, jedes erst nach der Annahme des
@@ -302,5 +383,26 @@ defmodule Listic.OutlineServerSaveTest do
     assert_receive {:saved, %{outline_id: ^id, result: {:error, _error}}}
   end
 
+  # Reicht ohne Pause ein Zeichen nach dem anderen ein, jedes erst nach der
+  # Annahme des vorigen, bis `until` erreicht ist; dabei darf nicht geschrieben
+  # werden. Gibt die Zahl der Zeichen zurück.
+  defp type_for(connection, outline, revision, until) do
+    id = outline.id
+    refute_received {:saved, %{outline_id: ^id}}
+
+    if System.monotonic_time(:millisecond) < until do
+      submit(connection, "k#{revision}", revision, insert("title", revision, "x"))
+      assert {:accepted, %{revision: next}} = next_event(connection)
+      type_for(connection, outline, next, until)
+    else
+      revision
+    end
+  end
+
   defp load_items(outline), do: Outlines.get_outline!(outline.id, load: [:items]).items
+
+  defp texts(outline), do: Map.new(load_items(outline), &{&1.id, &1.text})
+
+  defp put_text(item, text),
+    do: Repo.query!("UPDATE items SET text = $1 WHERE id = $2", [text, Ecto.UUID.dump!(item.id)])
 end
