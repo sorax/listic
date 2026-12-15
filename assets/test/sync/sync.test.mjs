@@ -122,3 +122,77 @@ describe("fremde Änderungen", () => {
     assert.deepEqual(texts(sync), ["ZabX"])
   })
 })
+
+describe("Ablehnung", () => {
+  test("die Anzeige zeigt die abgelehnte Änderung nicht mehr, und die übrigen wartenden werden weiter eingereicht", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}], {revision: 5})
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    const rejected = sync.nextSubmission()
+    sync.edit("b", [{retain: 4}, {insert: "?"}])
+    assert.deepEqual(texts(sync), ["Milch!", "Brot?"])
+
+    sync.rejected({id: rejected.id, reason: "deleted_item"})
+
+    assert.deepEqual(texts(sync), ["Milch", "Brot?"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-2",
+      process: PROCESS,
+      revision: 5,
+      change: textChange("b", [{retain: 4}, {insert: "?"}]),
+    })
+  })
+})
+
+describe("Zusammenfassen", () => {
+  test("zusammenhängendes Tippen, das noch nicht unterwegs ist, wird zu einer Änderung", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    sync.edit("a", [{retain: 5}, {insert: " "}])
+    const first = sync.nextSubmission()
+    sync.edit("a", [{retain: 6}, {insert: "u"}])
+    sync.edit("a", [{retain: 7}, {insert: "n"}])
+    sync.edit("a", [{retain: 8}, {insert: "x"}])
+    sync.edit("a", [{retain: 8}, {delete: 1}, {insert: "d"}])
+
+    assert.deepEqual(texts(sync), ["Milch und"])
+
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+
+    const second = sync.nextSubmission()
+    assert.deepEqual(second.change, textChange("a", [{retain: 6}, {insert: "und"}]))
+
+    sync.accepted({revision: 2, id: second.id, change: second.change, sender: OWN})
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("eine Eingabe, die in der Anzeige nicht gilt, nimmt späteres Tippen nicht in ihre Ablehnung mit", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 1}, {insert: "\n"}])
+    sync.edit("a", [{retain: 2}, {insert: "c"}])
+
+    assert.deepEqual(texts(sync), ["abc"])
+
+    const invalid = sync.nextSubmission()
+    assert.deepEqual(invalid.change, textChange("a", [{retain: 1}, {insert: "\n"}]))
+    sync.rejected({id: invalid.id, reason: "line_break"})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 2}, {insert: "c"}]))
+    assert.deepEqual(texts(sync), ["abc"])
+  })
+
+  test("Tippen an einem anderen Ziel beginnt eine neue Änderung", () => {
+    const sync = loaded([{id: "a", text: ""}], {title: "Liste"})
+
+    sync.edit("a", [{insert: "x"}])
+    sync.edit("title", [{retain: 5}, {insert: "!"}])
+    sync.edit("title", [{retain: 6}, {insert: "!"}])
+
+    const first = sync.nextSubmission()
+    assert.deepEqual(first.change, textChange("a", [{insert: "x"}]))
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange("title", [{retain: 5}, {insert: "!!"}]))
+  })
+})

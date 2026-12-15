@@ -2,8 +2,9 @@
 // Änderungen sofort an, reicht sie einzeln ein und arbeitet fremde
 // Änderungen dazwischen ein.
 
-import {applyChange, transform} from "./core.mjs"
+import {applyChange, transform, wellFormed} from "./core.mjs"
 import {fromWire, toWire} from "./state.mjs"
+import {composeDeltas} from "./text.mjs"
 
 export class Sync {
   #newId
@@ -32,7 +33,20 @@ export class Sync {
   }
 
   edit(target, delta) {
-    this.#queue.push({id: this.#newId(), change: {type: "text", edits: [{target, delta}]}})
+    const change = {type: "text", edits: [{target, delta}]}
+    if (!wellFormed(change)) throw new TypeError("Text-Änderung ist fehlerhaft aufgebaut")
+
+    const last = this.#queue.at(-1)
+
+    if (this.#canMerge(last, change)) {
+      last.change = {
+        type: "text",
+        edits: [{target, delta: composeDeltas(last.change.edits[0].delta, delta)}],
+      }
+    } else {
+      this.#queue.push({id: this.#newId(), change})
+    }
+
     this.#refresh()
   }
 
@@ -50,12 +64,37 @@ export class Sync {
     this.#refresh()
   }
 
+  rejected({id}) {
+    if (this.#queue[0]?.id !== id) return
+
+    this.#queue.shift()
+    this.#inFlight = false
+    this.#refresh()
+  }
+
   nextSubmission() {
     if (this.#inFlight || this.#queue.length === 0) return null
 
     this.#inFlight = true
     const [{id, change}] = this.#queue
     return {id, process: this.#process, revision: this.#revision, change}
+  }
+
+  // Eine neue Text-Änderung wird mit der letzten wartenden zusammengefasst,
+  // wenn diese noch nicht unterwegs ist, nur dasselbe Ziel ändert und beide
+  // in der Anzeige gelten. Sonst könnte eine ungültige Eingabe gültiges
+  // Tippen in ihre Ablehnung mitnehmen.
+  #canMerge(last, change) {
+    if (!last || (this.#inFlight && last === this.#queue[0])) return false
+
+    const [{target}] = change.edits
+    return (
+      last.applies &&
+      last.change.type === "text" &&
+      last.change.edits.length === 1 &&
+      last.change.edits[0].target === target &&
+      applyChange(this.#display, change).ok
+    )
   }
 
   // Führt eine fremde Änderung der Reihe nach durch die Warteschlange. Die
@@ -83,8 +122,9 @@ export class Sync {
   }
 
   #refresh() {
-    this.#display = this.#queue.reduce((state, {change}) => {
-      const result = applyChange(state, change)
+    this.#display = this.#queue.reduce((state, entry) => {
+      const result = applyChange(state, entry.change)
+      entry.applies = result.ok
       return result.ok ? result.state : state
     }, this.#confirmed)
   }
