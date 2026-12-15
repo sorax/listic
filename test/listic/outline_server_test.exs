@@ -4,10 +4,10 @@ defmodule Listic.OutlineServerTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.OutlineServer
   alias Listic.Outlines
   alias Listic.Outlines.Item
   alias Listic.Outlines.Outline
+  alias Listic.OutlineServer
   alias Listic.Sync
   alias Listic.Sync.State
 
