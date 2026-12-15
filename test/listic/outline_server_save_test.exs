@@ -167,6 +167,30 @@ defmodule Listic.OutlineServerSaveTest do
       assert_receive {:DOWN, ^ref, :process, ^server, :normal}
       assert [%{text: "Milch"}] = load_items(outline)
     end
+
+    @tag :capture_log
+    test "schreibt eine Transaktion: scheitert ein Eintrag, bleibt auch der Titel ungeschrieben" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never, save_retry_ms: @never)
+      outline = Outlines.create_outline!()
+      [item] = load_items(outline)
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      submit(alice, "k2", 1, insert(item.id, 0, "Milch"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      assert {:accepted, %{revision: 2}} = next_event(alice)
+
+      Repo.query!("DELETE FROM items WHERE id = $1", [Ecto.UUID.dump!(item.id)])
+      send(alice.pid, :leave)
+
+      assert_save_failed(outline)
+      saved = Outlines.get_outline!(outline.id)
+      assert saved.title == ""
+      assert saved.changed_at == outline.changed_at
+
+      # Am Testende schreibt der Prozess noch einmal; dafür muss der Eintrag da sein.
+      Ash.Seed.seed!(Item, %{id: item.id, outline_id: outline.id, position: 0})
+    end
   end
 
   describe "Ende des Prozesses" do

@@ -10,6 +10,7 @@ defmodule Listic.Outlines.Outline.Changes.SaveItems do
 
   require Ash.Query
 
+  alias Ash.Error.Query.NotFound
   alias Listic.Outlines.Item
 
   @impl true
@@ -36,7 +37,7 @@ defmodule Listic.Outlines.Outline.Changes.SaveItems do
 
       {:ok, items} ->
         missing = ids -- Enum.map(items, & &1.id)
-        {:error, Ash.Error.Query.NotFound.exception(resource: Item, primary_key: missing)}
+        {:error, NotFound.exception(resource: Item, primary_key: missing)}
 
       {:error, error} ->
         {:error, error}

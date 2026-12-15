@@ -25,8 +25,36 @@ defmodule Listic.OutlineServer do
     ist gekommen oder gegangen.
 
   Angenommene Änderungen bleiben mindestens 60 Sekunden im Verlauf, damit
-  später eintreffende Änderungen an ihnen nachgezogen werden können
-  (`config :listic, Listic.OutlineServer, history_ms: 60_000`).
+  später eintreffende Änderungen an ihnen nachgezogen werden können.
+
+  ## Speichern
+
+  Der Listen-Prozess schreibt seinen Stand über `Listic.OutlineStore` nach
+  Postgres: 2 Sekunden nach der letzten Änderung, bei andauernden Änderungen
+  spätestens 5 Sekunden nach der ersten ungeschriebenen, sofort, wenn die
+  letzte Verbindung geht, und beim geordneten Herunterfahren. Schlägt das
+  Schreiben fehl, bleibt der Stand ungeschrieben, und der Prozess versucht es
+  alle 5 Sekunden erneut.
+
+  Er beendet sich, wenn 60 Sekunden lang keine Verbindung besteht und alles
+  geschrieben ist. Bis dahin bleiben Prozess-Kennung und Verlauf erhalten.
+
+  Jeder Schreibversuch meldet das Telemetrie-Ereignis
+  `[:listic, :outline_server, :save]` mit den Metadaten `outline_id` und
+  `result` (`:ok` oder `{:error, error}`).
+
+  ## Einstellungen
+
+  Alle Zeiten in Millisekunden, mit ihren Standardwerten:
+
+      config :listic, Listic.OutlineServer,
+        history_ms: 60_000,
+        save_delay_ms: 2_000,
+        save_max_delay_ms: 5_000,
+        save_retry_ms: 5_000,
+        idle_ms: 60_000
+
+  Ein Listen-Prozess liest sie bei seinem Start.
   """
   use GenServer, restart: :temporary
 
@@ -200,8 +228,6 @@ defmodule Listic.OutlineServer do
     {:noreply, leave_connection(server, pid)}
   end
 
-  # Ein Zeitgeber, den der Prozess schon ersetzt hat, kann noch zugestellt
-  # werden; er zählt nicht mehr.
   def handle_info({:timeout, timer, :save}, %{save_timer: timer} = server) do
     server |> save() |> continue()
   end
@@ -210,6 +236,8 @@ defmodule Listic.OutlineServer do
     continue(%{server | idle_timer: :expired})
   end
 
+  # Ein Zeitgeber, den der Prozess schon ersetzt hat, kann noch zugestellt
+  # werden; er zählt nicht mehr.
   def handle_info({:timeout, _stale, _event}, server), do: {:noreply, server}
 
   @impl GenServer
