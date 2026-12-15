@@ -318,7 +318,23 @@
       "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "😀"}]}]},
       "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 1}, {"insert": "c"}]}]},
       "first": "a",
-      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "😀"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 4}, {"delete": 1}, {"insert": "c"}]}]}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "😀"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 4}, {"insert": "c"}, {"delete": 1}]}]}}
+    },
+    {
+      "name": "Einfügen steht vor Löschen an derselben Stelle, wenn die frühere zuerst kommt",
+      "state": {"title": "", "items": [{"id": "a", "text": "ab"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"retain": 1}, {"insert": "X"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}, {"delete": 1}]}]}}
+    },
+    {
+      "name": "Einfügen steht vor Löschen an derselben Stelle, wenn die spätere zuerst kommt",
+      "state": {"title": "", "items": [{"id": "a", "text": "ab"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"retain": 1}, {"insert": "X"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}, {"delete": 1}]}]}}
     }
   ]
 }

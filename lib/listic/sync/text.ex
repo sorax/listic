@@ -87,11 +87,38 @@ defmodule Listic.Sync.Text do
   Gibt die frühere so zurück, wie sie nach der späteren aussähe, und die
   spätere so, dass sie nach der früheren gilt. Treffen zwei Einfügungen
   dieselbe Stelle, steht die der früheren vorn.
+
+  Beide Ergebnisse haben die Normalform von `quill-delta`, damit Server und
+  Browser dieselben Fassungen sehen: Einfügen steht vor Löschen an derselben
+  Stelle, gleichartige Nachbarn sind zusammengefasst, ein `retain` am Ende
+  entfällt.
   """
   @spec transform(delta(), delta()) :: {delta(), delta()}
   def transform(earlier, later) do
-    {Delta.transform(later, earlier, false), Delta.transform(earlier, later, true)}
+    {normalize(Delta.transform(later, earlier, false)),
+     normalize(Delta.transform(earlier, later, true))}
   end
+
+  # Baut das Delta Op für Op auf wie `push` und `chop` in `quill-delta`.
+  # `delta` stellt ein Einfügen nach einem Löschen nicht um.
+  defp normalize(delta) do
+    delta
+    |> Enum.reduce([], &push(&2, &1))
+    |> chop()
+    |> Enum.reverse()
+  end
+
+  defp push([%{"delete" => a} | rest], %{"delete" => b}), do: [%{"delete" => a + b} | rest]
+
+  defp push([%{"delete" => _} = delete | rest], %{"insert" => _} = op),
+    do: [delete | push(rest, op)]
+
+  defp push([%{"insert" => a} | rest], %{"insert" => b}), do: [%{"insert" => a <> b} | rest]
+  defp push([%{"retain" => a} | rest], %{"retain" => b}), do: [%{"retain" => a + b} | rest]
+  defp push(reversed, op), do: [op | reversed]
+
+  defp chop([%{"retain" => _} | rest]), do: rest
+  defp chop(reversed), do: reversed
 
   defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, :utf16)
 end
