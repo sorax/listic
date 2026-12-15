@@ -34,7 +34,8 @@ defmodule Listic.OutlineServer do
   spätestens 5 Sekunden nach der ersten ungeschriebenen, sofort, wenn die
   letzte Verbindung geht, und beim geordneten Herunterfahren. Schlägt das
   Schreiben fehl, bleibt der Stand ungeschrieben, und der Prozess versucht es
-  alle 5 Sekunden erneut.
+  alle 5 Sekunden erneut. Scheitert das Schreiben beim Herunterfahren, ist der
+  ungeschriebene Stand verloren; das Log meldet es als Fehler.
 
   Er beendet sich, wenn 60 Sekunden lang keine Verbindung besteht und alles
   geschrieben ist. Bis dahin bleiben Prozess-Kennung und Verlauf erhalten.
@@ -240,9 +241,22 @@ defmodule Listic.OutlineServer do
   # werden; er zählt nicht mehr.
   def handle_info({:timeout, _stale, _event}, server), do: {:noreply, server}
 
+  # Beim Beenden gibt es keinen weiteren Versuch: Scheitert das Schreiben,
+  # ist der ungeschriebene Stand verloren.
   @impl GenServer
+  def terminate(_reason, %{changed_at: nil}), do: :ok
+
   def terminate(_reason, server) do
-    save(server)
+    result = attempt_save(server)
+
+    with {:error, error} <- result do
+      Logger.error(
+        "Schreiben der Liste #{server.outline_id} beim Beenden fehlgeschlagen, " <>
+          "der ungeschriebene Stand ist verloren: #{describe(error)}"
+      )
+    end
+
+    report_save(server, result)
     :ok
   end
 
@@ -280,13 +294,9 @@ defmodule Listic.OutlineServer do
     server = cancel_save_timer(server)
     result = attempt_save(server)
 
-    :telemetry.execute([:listic, :outline_server, :save], %{}, %{
-      outline_id: server.outline_id,
-      result: result
-    })
-
     case result do
       :ok ->
+        report_save(server, result)
         %{server | written: server.state, changed_at: nil, save_due: nil, retrying: false}
 
       {:error, error} ->
@@ -295,8 +305,18 @@ defmodule Listic.OutlineServer do
             "#{server.config.save_retry_ms} ms: #{describe(error)}"
         )
 
+        report_save(server, result)
         %{schedule_save(server, server.config.save_retry_ms) | retrying: true}
     end
+  end
+
+  # Das Telemetrie-Ereignis folgt dem Logeintrag, damit wer darauf wartet,
+  # auch die Warnung schon vorfindet.
+  defp report_save(server, result) do
+    :telemetry.execute([:listic, :outline_server, :save], %{}, %{
+      outline_id: server.outline_id,
+      result: result
+    })
   end
 
   defp attempt_save(server) do

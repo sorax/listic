@@ -3,6 +3,7 @@ defmodule Listic.OutlineServerSaveTest do
   # um, die sie starten.
   use Listic.DataCase, async: false
 
+  import ExUnit.CaptureLog
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
@@ -190,6 +191,25 @@ defmodule Listic.OutlineServerSaveTest do
 
       # Am Testende schreibt der Prozess noch einmal; dafür muss der Eintrag da sein.
       Ash.Seed.seed!(Item, %{id: item.id, outline_id: outline.id, position: 0})
+    end
+
+    test "beim Herunterfahren meldet das Log, dass der ungeschriebene Stand verloren ist" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      Repo.query!("DELETE FROM outlines WHERE id = $1", [Ecto.UUID.dump!(outline.id)])
+
+      log =
+        capture_log(fn ->
+          :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, alice.joined.server)
+        end)
+
+      assert_save_failed(outline)
+      assert log =~ "verloren"
+      refute log =~ "neuer Versuch"
     end
   end
 
