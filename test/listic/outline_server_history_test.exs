@@ -1,0 +1,37 @@
+defmodule Listic.OutlineServerHistoryTest do
+  # Nicht async: Der Test stellt die Verweildauer des Verlaufs für alle
+  # Listen-Prozesse um, die er startet.
+  use Listic.DataCase, async: false
+
+  import Listic.ConnectionHelpers
+
+  alias Listic.Editor
+  alias Listic.Outlines
+
+  @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
+
+  setup do
+    previous = Application.get_env(:listic, Listic.OutlineServer)
+    Application.put_env(:listic, Listic.OutlineServer, history_ms: 0)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:listic, Listic.OutlineServer, previous),
+        else: Application.delete_env(:listic, Listic.OutlineServer)
+    end)
+  end
+
+  test "reicht der Verlauf nicht bis zur genannten Revision zurück, kommt „veraltet“" do
+    outline = Outlines.create_outline!()
+    alice = connect(outline.id, @alice)
+
+    submit(alice, "k1", 0, insert("title", 0, "a"))
+    assert {:accepted, %{revision: 1}} = next_event(alice)
+
+    submit(alice, "k2", 0, insert("title", 0, "b"))
+    assert next_event(alice) == :stale
+
+    submit(alice, "k3", 1, insert("title", 0, "c"))
+    assert {:accepted, %{revision: 2, id: "k3"}} = next_event(alice)
+  end
+end

@@ -1,0 +1,124 @@
+defmodule Listic.Sync.Text do
+  @moduledoc """
+  Deltas auf einzeiligem Klartext, gezählt in UTF-16-Einheiten wie in
+  JavaScript und in `delta`.
+  """
+
+  @typedoc "Ein Delta im Format von `delta` und `quill-delta`, ohne Attribute."
+  @type delta :: [map()]
+
+  @doc """
+  Ob ein Delta richtig aufgebaut ist: eine Liste aus `insert` mit nicht
+  leerem, gültigem Text sowie `retain` und `delete` mit positiver Anzahl,
+  jeweils ohne weitere Schlüssel.
+  """
+  @spec well_formed?(term()) :: boolean()
+  def well_formed?(delta) when is_list(delta), do: Enum.all?(delta, &well_formed_op?/1)
+  def well_formed?(_delta), do: false
+
+  defp well_formed_op?(%{"insert" => text} = op) when map_size(op) == 1,
+    do: is_binary(text) and text != "" and String.valid?(text)
+
+  defp well_formed_op?(%{"retain" => count} = op) when map_size(op) == 1,
+    do: is_integer(count) and count > 0
+
+  defp well_formed_op?(%{"delete" => count} = op) when map_size(op) == 1,
+    do: is_integer(count) and count > 0
+
+  defp well_formed_op?(_op), do: false
+
+  @doc """
+  Wendet ein richtig aufgebautes Delta auf einen Text an.
+
+  Abgelehnt wird, wenn das Delta über das Textende hinausreicht
+  (`:length_mismatch`), eine Position ein Zeichen aus zwei UTF-16-Einheiten
+  durchschneidet (`:split_surrogate`) oder das Ergebnis einen Zeilenumbruch
+  enthält (`:line_break`).
+  """
+  @spec apply_delta(String.t(), delta()) ::
+          {:ok, String.t()} | {:error, :length_mismatch | :split_surrogate | :line_break}
+  def apply_delta(text, delta) do
+    with {:ok, units} <- walk(delta, utf16(text), []) do
+      result = :unicode.characters_to_binary(units, :utf16, :utf8)
+
+      if String.contains?(result, ["\n", "\r"]),
+        do: {:error, :line_break},
+        else: {:ok, result}
+    end
+  end
+
+  defp walk([], rest, acc), do: {:ok, IO.iodata_to_binary(Enum.reverse([rest | acc]))}
+
+  defp walk([%{"insert" => text} | ops], rest, acc), do: walk(ops, rest, [utf16(text) | acc])
+
+  defp walk([%{"retain" => count} | ops], rest, acc) do
+    with {:ok, taken, rest} <- take(rest, count), do: walk(ops, rest, [taken | acc])
+  end
+
+  defp walk([%{"delete" => count} | ops], rest, acc) do
+    with {:ok, _taken, rest} <- take(rest, count), do: walk(ops, rest, acc)
+  end
+
+  defp take(units, count) do
+    size = count * 2
+
+    case units do
+      <<taken::binary-size(^size), rest::binary>> ->
+        if low_surrogate?(rest), do: {:error, :split_surrogate}, else: {:ok, taken, rest}
+
+      _too_short ->
+        {:error, :length_mismatch}
+    end
+  end
+
+  defp low_surrogate?(<<unit::16, _rest::binary>>), do: unit in 0xDC00..0xDFFF
+  defp low_surrogate?(_units), do: false
+
+  @doc """
+  Rechnet eine Position an einem Delta um. Fügt das Delta genau an der
+  Position Text ein, steht sie danach hinter dem eingefügten Text.
+  """
+  @spec transform_position(non_neg_integer(), delta()) :: non_neg_integer()
+  def transform_position(position, delta), do: Delta.transform(position, delta, false)
+
+  @doc """
+  Rechnet zwei Deltas am selben Text aneinander um.
+
+  Gibt die frühere so zurück, wie sie nach der späteren aussähe, und die
+  spätere so, dass sie nach der früheren gilt. Treffen zwei Einfügungen
+  dieselbe Stelle, steht die der früheren vorn.
+
+  Beide Ergebnisse haben die Normalform von `quill-delta`, damit Server und
+  Browser dieselben Fassungen sehen: Einfügen steht vor Löschen an derselben
+  Stelle, gleichartige Nachbarn sind zusammengefasst, ein `retain` am Ende
+  entfällt.
+  """
+  @spec transform(delta(), delta()) :: {delta(), delta()}
+  def transform(earlier, later) do
+    {normalize(Delta.transform(later, earlier, false)),
+     normalize(Delta.transform(earlier, later, true))}
+  end
+
+  # Baut das Delta Op für Op auf wie `push` und `chop` in `quill-delta`.
+  # `delta` stellt ein Einfügen nach einem Löschen nicht um.
+  defp normalize(delta) do
+    delta
+    |> Enum.reduce([], &push(&2, &1))
+    |> chop()
+    |> Enum.reverse()
+  end
+
+  defp push([%{"delete" => a} | rest], %{"delete" => b}), do: [%{"delete" => a + b} | rest]
+
+  defp push([%{"delete" => _} = delete | rest], %{"insert" => _} = op),
+    do: [delete | push(rest, op)]
+
+  defp push([%{"insert" => a} | rest], %{"insert" => b}), do: [%{"insert" => a <> b} | rest]
+  defp push([%{"retain" => a} | rest], %{"retain" => b}), do: [%{"retain" => a + b} | rest]
+  defp push(reversed, op), do: [op | reversed]
+
+  defp chop([%{"retain" => _} | rest]), do: rest
+  defp chop(reversed), do: reversed
+
+  defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, :utf16)
+end

@@ -1,0 +1,358 @@
+defmodule Listic.OutlineServerTest do
+  use Listic.DataCase, async: true
+
+  import Listic.ConnectionHelpers
+
+  alias Listic.Editor
+  alias Listic.Outlines
+  alias Listic.Outlines.Item
+  alias Listic.Outlines.Outline
+  alias Listic.OutlineServer
+  alias Listic.Sync
+  alias Listic.Sync.State
+
+  @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
+  @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
+  @carol %Editor{id: "e-carol", name: "Carol", color: "#16a34a"}
+
+  describe "join/2" do
+    test "lädt den vollen Stand aus der Datenbank, samt gelöschter Einträge" do
+      outline = Ash.Seed.seed!(Outline, %{title: "Einkauf"})
+      milk = seed_item(outline, %{text: "Milch", position: 1})
+      bread = seed_item(outline, %{text: "Brot", position: 0, checked: true})
+      fat = seed_item(outline, %{text: "fettarm", parent_id: milk.id, position: 0})
+
+      gone =
+        seed_item(outline, %{text: "weg", position: 2, deleted_at: DateTime.utc_now()})
+
+      assert {:ok, joined} = OutlineServer.join(outline.id, @alice)
+
+      assert %{connection: connection, revision: 0, process: process} = joined
+      assert is_binary(connection) and is_binary(process)
+      assert joined.connections == [%{id: connection, editor: @alice, cursor: nil}]
+
+      assert State.to_wire(joined.state) == %{
+               "title" => "Einkauf",
+               "cursors" => %{},
+               "items" => [
+                 wire_item(bread.id, "Brot", checked: true),
+                 wire_item(milk.id, "Milch", children: [wire_item(fat.id, "fettarm")]),
+                 wire_item(gone.id, "weg", deleted: true)
+               ]
+             }
+    end
+
+    test "eine zweite Verbindung erreicht denselben Prozess und sieht beide Verbindungen" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+
+      assert bob.joined.server == alice.joined.server
+      assert bob.joined.process == alice.joined.process
+      assert bob.joined.connection != alice.joined.connection
+
+      assert Enum.sort_by(bob.joined.connections, & &1.editor.name) == [
+               %{id: alice.joined.connection, editor: @alice, cursor: nil},
+               %{id: bob.joined.connection, editor: @bob, cursor: nil}
+             ]
+    end
+
+    test "eine unbekannte Listen-ID ergibt einen Fehler, und es läuft kein Prozess dafür" do
+      unknown = Ecto.UUID.generate()
+
+      assert OutlineServer.join(unknown, @alice) == {:error, :not_found}
+      assert OutlineServer.join("keine-uuid", @alice) == {:error, :not_found}
+      assert Registry.lookup(Listic.OutlineRegistry, unknown) == []
+      assert Registry.lookup(Listic.OutlineRegistry, "keine-uuid") == []
+    end
+
+    test "gleichzeitige Verbindungen zu einer noch nicht laufenden Liste erreichen denselben Prozess" do
+      outline = Outlines.create_outline!()
+
+      results = join_at_once(outline.id, 8)
+
+      assert [{:ok, %{server: server}} | _rest] = results
+      assert Enum.all?(results, &match?({:ok, %{server: ^server}}, &1))
+    end
+
+    test "gleichzeitige Verbindungen zu einer unbekannten Liste bekommen alle den Fehler" do
+      unknown = Ecto.UUID.generate()
+
+      assert join_at_once(unknown, 8) == List.duplicate({:error, :not_found}, 8)
+      assert Registry.lookup(Listic.OutlineRegistry, unknown) == []
+    end
+
+    test "endet der Listen-Prozess, während eine Verbindung beitritt, startet das Beitreten einen neuen" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      server = alice.joined.server
+
+      # Der Prozess nimmt das Beitreten an, beantwortet es aber nicht mehr.
+      :sys.suspend(server)
+      :erlang.trace(server, true, [:receive])
+      joining = Task.async(fn -> OutlineServer.join(outline.id, @bob) end)
+      assert_receive {:trace, ^server, :receive, {:"$gen_call", _from, {:join, @bob}}}
+      GenServer.stop(server)
+
+      assert {:ok, joined} = Task.await(joining)
+      assert joined.server != server
+      assert [%{editor: @bob}] = joined.connections
+    end
+  end
+
+  describe "Verbindungen kommen und gehen" do
+    test "die übrigen erfahren im Strom, dass eine Verbindung gekommen ist" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      carol = connect(outline.id, @carol)
+
+      assert next_event(alice) == {:joined, connection(bob, @bob)}
+
+      assert next_event(alice) ==
+               {:joined, connection(carol, @carol)}
+
+      # Bob erfährt nichts über sein eigenes Kommen, nur über Carol.
+      assert next_event(bob) == {:joined, connection(carol, @carol)}
+    end
+
+    test "die übrigen erfahren, dass eine Verbindung verlassen hat oder ihr Prozess endete" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      carol = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+      assert {:joined, _carol} = next_event(alice)
+
+      send(bob.pid, :leave)
+      assert next_event(alice) == {:left, %{id: bob.joined.connection}}
+      assert next_event(carol) == {:left, %{id: bob.joined.connection}}
+
+      stop_connection(carol)
+      assert next_event(alice) == {:left, %{id: carol.joined.connection}}
+
+      # Wer gegangen ist, steht nicht mehr unter den Verbindungen.
+      dave = connect(outline.id, @alice)
+
+      assert Enum.map(dave.joined.connections, & &1.id) |> Enum.sort() ==
+               Enum.sort([alice.joined.connection, dave.joined.connection])
+    end
+
+    test "erneutes Beitreten ersetzt den Eintrag der Verbindung" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+
+      send(bob.pid, {:join, outline.id, @bob})
+      assert_receive {:joined, pid, rejoined} when pid == bob.pid
+
+      assert rejoined.connection != bob.joined.connection
+      assert length(rejoined.connections) == 2
+      assert {:joined, _bob} = next_event(alice)
+      assert next_event(alice) == {:left, %{id: bob.joined.connection}}
+      assert next_event(alice) == {:joined, %{id: rejoined.connection, editor: @bob, cursor: nil}}
+    end
+  end
+
+  describe "submit/2" do
+    test "jede angenommene Änderung erreicht alle Verbindungen, die Revision steigt um eins" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      first = insert("title", 0, "Einkauf")
+      submit(alice, "k1", 0, first)
+
+      expected = accepted(1, "k1", first, alice, @alice)
+      assert next_event(alice) == expected
+      assert next_event(bob) == expected
+
+      second = insert("title", 7, "!")
+      submit(bob, "k2", 1, second)
+
+      expected = accepted(2, "k2", second, bob, @bob)
+      assert next_event(alice) == expected
+      assert next_event(bob) == expected
+    end
+
+    test "zwei Einfügungen an derselben Stelle auf derselben Revision bleiben beide erhalten, die früher eingereihte vorn" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "k1", 0, insert(item.id, 0, "Milch"))
+      assert {:accepted, %{revision: 1, id: "k1"}} = next_event(bob)
+
+      # Bob kennt Alices Änderung noch nicht und schreibt auf Revision 0.
+      submit(bob, "k2", 0, insert(item.id, 0, "Brot"))
+
+      assert {:accepted, %{revision: 2, id: "k2", change: transformed}} = next_event(bob)
+      assert transformed == text(item.id, [%{"retain" => 5}, %{"insert" => "Brot"}])
+
+      assert [%{"text" => "MilchBrot"}] =
+               State.to_wire(connect(outline.id, @alice).joined.state)["items"]
+    end
+
+    test "ein zweiter Stand, der nur den Strom anwendet, ist gleich dem Stand des Prozesses" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "a1", 0, insert(item.id, 0, "Milch"))
+      submit(bob, "b1", 0, insert("title", 0, "Einkauf"))
+      submit(bob, "b2", 0, insert(item.id, 0, "Brot"))
+      submit(alice, "a2", 0, text("title", [%{"insert" => "Mein "}]))
+
+      replayed =
+        Enum.reduce(1..4, alice.joined.state, fn revision, state ->
+          assert {:accepted, %{revision: ^revision, change: change}} = next_event(alice)
+          assert {:ok, state} = Sync.apply_change(state, change)
+          state
+        end)
+
+      assert replayed == connect(outline.id, @alice).joined.state
+    end
+
+    test "eine ungültige Änderung wird nur dem Absender abgelehnt, die Revision bleibt" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "k1", 0, text("title", [%{"insert" => "zwei\nZeilen"}]))
+      assert next_event(alice) == {:rejected, %{id: "k1", reason: :line_break}}
+
+      submit(alice, "k2", 0, text(Ecto.UUID.generate(), [%{"insert" => "x"}]))
+      assert next_event(alice) == {:rejected, %{id: "k2", reason: :unknown_item}}
+
+      change = insert("title", 0, "gilt")
+      submit(alice, "k3", 0, change)
+
+      # Bob hat von den Ablehnungen nichts erfahren, und die Revision ist 1.
+      assert next_event(bob) == accepted(1, "k3", change, alice, @alice)
+    end
+
+    test "eine fehlerhaft aufgebaute Änderung wird abgelehnt und bringt den Prozess nicht zum Absturz" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      malformed = [
+        "kaputt",
+        nil,
+        %{"type" => "text"},
+        %{"type" => "text", "edits" => [%{"target" => "title", "delta" => [%{"retain" => -1}]}]},
+        %{"type" => "text", "edits" => [%{"target" => 1, "delta" => []}]},
+        %{
+          "type" => "text",
+          "edits" => [%{"target" => "title", "delta" => [%{"insert" => <<0xFF>>}]}]
+        }
+      ]
+
+      for {change, index} <- Enum.with_index(malformed) do
+        submit(alice, index, 0, change)
+        assert next_event(alice) == {:rejected, %{id: index, reason: :malformed}}
+      end
+
+      send(
+        alice.pid,
+        {:submit,
+         %{id: "ohne-revision", process: alice.joined.process, change: insert("title", 0, "x")}}
+      )
+
+      assert next_event(alice) == {:rejected, %{id: "ohne-revision", reason: :malformed}}
+
+      submit(alice, "k1", 0, insert("title", 0, "gilt"))
+      assert {:accepted, %{revision: 1, id: "k1"}} = next_event(alice)
+    end
+
+    test "passt die Prozess-Kennung nicht oder die Revision nicht in den Verlauf, kommt „veraltet“" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      send(
+        alice.pid,
+        {:submit,
+         %{id: "k1", process: Ecto.UUID.generate(), revision: 0, change: insert("title", 0, "x")}}
+      )
+
+      assert next_event(alice) == :stale
+
+      submit(alice, "k2", 1, insert("title", 0, "x"))
+      assert next_event(alice) == :stale
+
+      submit(alice, "k3", -1, insert("title", 0, "x"))
+      assert next_event(alice) == :stale
+
+      submit(alice, "k4", 0, insert("title", 0, "x"))
+      assert {:accepted, %{revision: 1, id: "k4"}} = next_event(alice)
+    end
+
+    test "eine Einreichung nach dem Verlassen wird still verworfen" do
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      send(bob.pid, :leave)
+      assert next_event(alice) == {:left, %{id: bob.joined.connection}}
+
+      submit(bob, "k1", 0, insert("title", 0, "zu spät"))
+
+      # Bob tritt danach erneut bei; der Prozess hat die Einreichung also schon
+      # gesehen, sie aber weder angenommen noch abgelehnt.
+      send(bob.pid, {:join, outline.id, @bob})
+      assert_receive {:joined, pid, rejoined} when pid == bob.pid
+      assert rejoined.revision == 0
+      assert rejoined.server == alice.joined.server
+      assert next_event(alice) == {:joined, %{id: rejoined.connection, editor: @bob, cursor: nil}}
+      refute_received {:stream, ^pid, _event}
+    end
+  end
+
+  # Lässt `count` Prozesse möglichst zur selben Zeit beitreten.
+  defp join_at_once(outline_id, count) do
+    tasks =
+      for _index <- 1..count do
+        Task.async(fn ->
+          receive do
+            :go -> OutlineServer.join(outline_id, @alice)
+          end
+        end)
+      end
+
+    Enum.each(tasks, &send(&1.pid, :go))
+    Task.await_many(tasks)
+  end
+
+  defp connection(%{joined: joined}, editor),
+    do: %{id: joined.connection, editor: editor, cursor: nil}
+
+  defp accepted(revision, id, change, %{joined: joined}, editor) do
+    {:accepted,
+     %{
+       revision: revision,
+       id: id,
+       change: change,
+       sender: %{connection: joined.connection, editor: editor}
+     }}
+  end
+
+  defp seed_item(outline, attrs) do
+    Ash.Seed.seed!(Item, Map.put(attrs, :outline_id, outline.id))
+  end
+
+  defp wire_item(id, text, opts \\ []) do
+    %{
+      "id" => id,
+      "text" => text,
+      "checked" => Keyword.get(opts, :checked, false),
+      "deleted" => Keyword.get(opts, :deleted, false),
+      "children" => Keyword.get(opts, :children, [])
+    }
+  end
+end

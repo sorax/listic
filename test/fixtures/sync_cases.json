@@ -1,0 +1,340 @@
+{
+  "apply": [
+    {
+      "name": "Text ändern fügt Text in einen Eintrag ein",
+      "state": {"title": "Einkauf", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": " und Brot"}]}]},
+      "expected": {"title": "Einkauf", "items": [{"id": "a", "text": "Milch und Brot"}]}
+    },
+    {
+      "name": "Text ändern ändert den Titel",
+      "state": {"title": "Einkauf", "items": [{"id": "a", "text": ""}]},
+      "change": {"type": "text", "edits": [{"target": "title", "delta": [{"retain": 7}, {"insert": "sliste"}]}]},
+      "expected": {"title": "Einkaufsliste", "items": [{"id": "a", "text": ""}]}
+    },
+    {
+      "name": "Text ändern löscht Text mitten im Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"delete": 9}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}]}
+    },
+    {
+      "name": "Text ändern mit zwei Paaren ändert beide Ziele",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}]},
+      "change": {"type": "text", "edits": [{"target": "b", "delta": [{"delete": 4}, {"insert": "drei"}]}, {"target": "title", "delta": [{"insert": "Meine "}]}]},
+      "expected": {"title": "Meine Liste", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "drei"}]}
+    },
+    {
+      "name": "Ein Delta darf genau bis zum Textende reichen",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}]}
+    },
+    {
+      "name": "Ein leeres Delta lässt den Text, wie er ist",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": []}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}]}
+    },
+    {
+      "name": "Text ändern in einem Unter-Eintrag lässt gelöschte Einträge im Stand",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}, {"id": "c", "text": "weg", "deleted": true}]}, {"id": "d", "text": "fort", "deleted": true, "children": [{"id": "e", "text": "darunter"}]}]},
+      "change": {"type": "text", "edits": [{"target": "b", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten!"}, {"id": "c", "text": "weg", "deleted": true}]}, {"id": "d", "text": "fort", "deleted": true, "children": [{"id": "e", "text": "darunter"}]}]}
+    },
+    {
+      "name": "Ein Cursor genau an der Einfügestelle steht danach hinter dem eingefügten Text",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}, "c2": {"target": "a", "anchor": 2, "head": 2}, "c3": {"target": "b", "anchor": 4, "head": 4}}},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": " und Brot"}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Brot"}], "cursors": {"c1": {"target": "a", "anchor": 14, "head": 14}, "c2": {"target": "a", "anchor": 2, "head": 2}, "c3": {"target": "b", "anchor": 4, "head": 4}}}
+    },
+    {
+      "name": "Eine Auswahl über gelöschtem Text schrumpft auf den Rest",
+      "state": {"title": "", "items": [{"id": "a", "text": "abcdef"}], "cursors": {"c1": {"target": "a", "anchor": 1, "head": 4}}},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 3}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "abf"}], "cursors": {"c1": {"target": "a", "anchor": 1, "head": 2}}}
+    },
+    {
+      "name": "Ein Cursor im Titel rutscht mit Text davor",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": ""}], "cursors": {"c1": {"target": "title", "anchor": 5, "head": 5}, "c2": {"target": "a", "anchor": 0, "head": 0}}},
+      "change": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}]},
+      "expected": {"title": "Meine Liste", "items": [{"id": "a", "text": ""}], "cursors": {"c1": {"target": "title", "anchor": 11, "head": 11}, "c2": {"target": "a", "anchor": 0, "head": 0}}}
+    },
+    {
+      "name": "Positionen zählen Zeichen aus zwei UTF-16-Einheiten doppelt",
+      "state": {"title": "", "items": [{"id": "a", "text": "a😀b"}], "cursors": {"c1": {"target": "a", "anchor": 3, "head": 3}}},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"insert": "😀"}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "a😀😀b"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}}}
+    },
+    {
+      "name": "Ein Zeichen aus zwei UTF-16-Einheiten lässt sich ganz löschen",
+      "state": {"title": "", "items": [{"id": "a", "text": "a😀b"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 2}]}]},
+      "expected": {"title": "", "items": [{"id": "a", "text": "ab"}]}
+    },
+    {
+      "name": "Abgelehnt: Das Ziel existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "x", "delta": [{"insert": "!"}]}]},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Das Ziel ist selbst gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "deleted": true}]},
+      "change": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "!"}]}]},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem Ziel ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "deleted": true, "children": [{"id": "b", "text": "mitte", "children": [{"id": "c", "text": "unten"}]}]}, {"id": "d", "text": ""}]},
+      "change": {"type": "text", "edits": [{"target": "c", "delta": [{"insert": "!"}]}]},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Paar von zweien zielt auf einen gelöschten Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "deleted": true}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "!"}]}, {"target": "b", "delta": [{"insert": "!"}]}]},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: retain reicht über das Textende",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 6}, {"insert": "!"}]}]},
+      "rejected": "length_mismatch"
+    },
+    {
+      "name": "Abgelehnt: delete reicht über das Textende",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": ""}]},
+      "change": {"type": "text", "edits": [{"target": "title", "delta": [{"retain": 3}, {"delete": 3}]}]},
+      "rejected": "length_mismatch"
+    },
+    {
+      "name": "Abgelehnt: Einfügen eines Zeilenumbruchs",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x\ny"}]}]},
+      "rejected": "line_break"
+    },
+    {
+      "name": "Abgelehnt: Einfügen eines Wagenrücklaufs in den Titel",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": ""}]},
+      "change": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "\r"}]}]},
+      "rejected": "line_break"
+    },
+    {
+      "name": "Abgelehnt: retain endet mitten in einem Zeichen aus zwei UTF-16-Einheiten",
+      "state": {"title": "", "items": [{"id": "a", "text": "a😀b"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x"}]}]},
+      "rejected": "split_surrogate"
+    },
+    {
+      "name": "Abgelehnt: delete schneidet ein Zeichen aus zwei UTF-16-Einheiten an",
+      "state": {"title": "", "items": [{"id": "a", "text": "a😀b"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]},
+      "rejected": "split_surrogate"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Änderung ist kein Objekt",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": "text",
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Änderung ist null",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": null,
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: unbekannte Art",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "teleport", "edits": [{"target": "a", "delta": []}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Art fehlt",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"edits": [{"target": "a", "delta": []}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: ohne Paar",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": []},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: edits ist keine Liste",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": {"target": "a", "delta": []}},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zwei Paare für dasselbe Ziel",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "x"}]}, {"target": "a", "delta": [{"insert": "y"}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Ziel ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": null, "delta": []}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Delta fehlt",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a"}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Delta ist keine Liste",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": "x"}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Operation mit Attributen",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "x", "attributes": {"bold": true}}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Operation mit zwei Arten",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "x", "retain": 1}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: retain mit 0",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 0}, {"insert": "x"}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: delete mit negativer Anzahl",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": -1}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: retain mit Kommazahl",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1.5}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: leeres insert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": ""}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: insert ohne Text",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": {"image": "x"}}]}]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel an der Änderung",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": []}], "extra": 1},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel an einem Paar",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "text", "edits": [{"target": "a", "delta": [], "extra": 1}]},
+      "rejected": "malformed"
+    }
+  ],
+  "transform": [
+    {
+      "name": "Text an Text an derselben Einfügestelle: a früher, a steht vorn",
+      "state": {"title": "", "items": [{"id": "a", "text": "ab"}], "cursors": {"c1": {"target": "a", "anchor": 1, "head": 1}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"insert": "X"}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"insert": "Y"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"insert": "X"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "Y"}]}]}}
+    },
+    {
+      "name": "Text an Text an derselben Einfügestelle: b früher, b steht vorn",
+      "state": {"title": "", "items": [{"id": "a", "text": "ab"}], "cursors": {"c1": {"target": "a", "anchor": 1, "head": 1}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"insert": "X"}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"insert": "Y"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "X"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"insert": "Y"}]}]}}
+    },
+    {
+      "name": "Text an Text an verschiedenen Stellen: a früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "abcdef"}], "cursors": {"c1": {"target": "a", "anchor": 3, "head": 5}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 2}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"delete": 2}]}]}}
+    },
+    {
+      "name": "Text an Text an verschiedenen Stellen: b früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "abcdef"}], "cursors": {"c1": {"target": "a", "anchor": 3, "head": 5}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 2}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"delete": 2}]}]}}
+    },
+    {
+      "name": "Überlappendes Löschen löscht jedes Zeichen nur einmal",
+      "state": {"title": "", "items": [{"id": "a", "text": "abcdef"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 3}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 3}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]}}
+    },
+    {
+      "name": "Dasselbe Löschen wird für die spätere leer",
+      "state": {"title": "", "items": [{"id": "a", "text": "abcdef"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 2}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 2}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": []}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": []}]}}
+    },
+    {
+      "name": "Text an verschiedenen Zielen bleibt unverändert",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "alt", "deleted": true}], "cursors": {"c1": {"target": "title", "anchor": 0, "head": 0}, "c2": {"target": "b", "anchor": 4, "head": 4}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}]}]},
+      "b": {"type": "text", "edits": [{"target": "b", "delta": [{"retain": 4}, {"insert": "Y"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}]}]}, "b": {"type": "text", "edits": [{"target": "b", "delta": [{"retain": 4}, {"insert": "Y"}]}]}}
+    },
+    {
+      "name": "Nur das Paar am gemeinsamen Ziel wird umgerechnet",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "alt", "deleted": true}], "cursors": {"c1": {"target": "title", "anchor": 0, "head": 0}, "c2": {"target": "b", "anchor": 4, "head": 4}}},
+      "a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "b", "delta": [{"retain": 4}, {"insert": "!"}]}]},
+      "b": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "Nr. "}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "b", "delta": [{"retain": 8}, {"insert": "!"}]}]}, "b": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "Nr. "}]}]}}
+    },
+    {
+      "name": "Text an Text mit Zeichen aus zwei UTF-16-Einheiten",
+      "state": {"title": "", "items": [{"id": "a", "text": "😀b"}], "cursors": {"c1": {"target": "a", "anchor": 2, "head": 2}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "😀"}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 1}, {"insert": "c"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "😀"}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 4}, {"insert": "c"}, {"delete": 1}]}]}}
+    },
+    {
+      "name": "Einfügen steht vor Löschen an derselben Stelle, wenn die frühere zuerst kommt",
+      "state": {"title": "", "items": [{"id": "a", "text": "ab"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"retain": 1}, {"insert": "X"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}, {"delete": 1}]}]}}
+    },
+    {
+      "name": "Einfügen steht vor Löschen an derselben Stelle, wenn die spätere zuerst kommt",
+      "state": {"title": "", "items": [{"id": "a", "text": "ab"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 1}, {"delete": 1}]}]},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"retain": 1}, {"insert": "X"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}, {"delete": 1}]}]}}
+    }
+  ]
+}
