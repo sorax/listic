@@ -16,8 +16,8 @@ msgstr ""
 msgid "Actions"
 msgstr ""
 
-#: lib/listic_web/components/layouts.ex:81
-#: lib/listic_web/components/layouts.ex:96
+#: lib/listic_web/components/layouts.ex:128
+#: lib/listic_web/components/layouts.ex:143
 #, elixir-autogen, elixir-format
 msgid "Attempting to reconnect"
 msgstr ""
@@ -43,7 +43,7 @@ msgstr ""
 msgid "No lists yet."
 msgstr ""
 
-#: lib/listic_web/components/layouts.ex:88
+#: lib/listic_web/components/layouts.ex:135
 #, elixir-autogen, elixir-format
 msgid "Something went wrong!"
 msgstr ""
@@ -53,7 +53,7 @@ msgstr ""
 msgid "Untitled"
 msgstr ""
 
-#: lib/listic_web/components/layouts.ex:73
+#: lib/listic_web/components/layouts.ex:120
 #, elixir-autogen, elixir-format
 msgid "We can't find the internet"
 msgstr ""
@@ -63,7 +63,7 @@ msgstr ""
 msgid "close"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:39
+#: lib/listic_web/live/outline_live/show.ex:43
 #, elixir-autogen, elixir-format
 msgid "Back to overview"
 msgstr ""
@@ -71,4 +71,19 @@ msgstr ""
 #: lib/listic_web/live/outline_live/show.ex:24
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
+msgstr ""
+
+#: lib/listic_web/components/layouts.ex:95
+#, elixir-autogen, elixir-format
+msgid "Save name"
+msgstr ""
+
+#: lib/listic_web/controllers/editor_controller.ex:20
+#, elixir-autogen, elixir-format
+msgid "The name must not be empty."
+msgstr ""
+
+#: lib/listic_web/components/layouts.ex:78
+#, elixir-autogen, elixir-format
+msgid "Your name"
 msgstr ""

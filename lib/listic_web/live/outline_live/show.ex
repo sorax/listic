@@ -29,7 +29,11 @@ defmodule ListicWeb.OutlineLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash}>
+    <Layouts.app
+      flash={@flash}
+      current_editor={@current_editor}
+      return_to={~p"/listen/#{@outline.id}"}
+    >
       <.link
         id="back-to-overview"
         navigate={~p"/"}

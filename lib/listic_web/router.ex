@@ -8,6 +8,7 @@ defmodule ListicWeb.Router do
     plug :put_root_layout, html: {ListicWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug ListicWeb.CurrentEditor
   end
 
   pipeline :api do
@@ -17,8 +18,12 @@ defmodule ListicWeb.Router do
   scope "/", ListicWeb do
     pipe_through :browser
 
-    live "/", OutlineLive.Index, :index
-    live "/listen/:id", OutlineLive.Show, :show
+    live_session :default, on_mount: ListicWeb.CurrentEditor do
+      live "/", OutlineLive.Index, :index
+      live "/listen/:id", OutlineLive.Show, :show
+    end
+
+    post "/bearbeiter/name", EditorController, :update_name
   end
 
   # Other scopes may use custom stacks.
