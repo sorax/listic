@@ -1,0 +1,90 @@
+// Deltas auf einzeiligem Klartext, gezählt in UTF-16-Einheiten wie in
+// JavaScript und in `delta` (Elixir). Gegenstück zu `Listic.Sync.Text`.
+
+import Delta from "quill-delta"
+
+// Ob ein Delta richtig aufgebaut ist: eine Liste aus `insert` mit nicht
+// leerem, gültigem Text sowie `retain` und `delete` mit positiver ganzer
+// Anzahl, jeweils ohne weitere Schlüssel.
+export function wellFormedDelta(delta) {
+  return Array.isArray(delta) && delta.every(wellFormedOp)
+}
+
+function wellFormedOp(op) {
+  if (!isPlainObject(op)) return false
+
+  const keys = Object.keys(op)
+  if (keys.length !== 1) return false
+
+  switch (keys[0]) {
+    case "insert":
+      return typeof op.insert === "string" && op.insert !== "" && op.insert.isWellFormed()
+    case "retain":
+    case "delete":
+      return Number.isSafeInteger(op[keys[0]]) && op[keys[0]] > 0
+    default:
+      return false
+  }
+}
+
+export function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+// Wendet ein richtig aufgebautes Delta auf einen Text an. Ergibt
+// `{ok: true, text}` oder `{ok: false, error}` mit denselben Gründen wie der
+// Sync-Kern: `length_mismatch`, `split_surrogate`, `line_break`,
+// `nul_character`.
+export function applyDelta(text, delta) {
+  let rest = text
+  let result = ""
+
+  for (const op of delta) {
+    if ("insert" in op) {
+      result += op.insert
+      continue
+    }
+
+    const count = "retain" in op ? op.retain : op.delete
+    if (count > rest.length) return {ok: false, error: "length_mismatch"}
+    if (isLowSurrogate(rest.charCodeAt(count))) return {ok: false, error: "split_surrogate"}
+
+    if ("retain" in op) result += rest.slice(0, count)
+    rest = rest.slice(count)
+  }
+
+  result += rest
+
+  if (/[\n\r]/.test(result)) return {ok: false, error: "line_break"}
+  if (result.includes("\u0000")) return {ok: false, error: "nul_character"}
+  return {ok: true, text: result}
+}
+
+function isLowSurrogate(unit) {
+  return unit >= 0xdc00 && unit <= 0xdfff
+}
+
+// Rechnet eine Position an einem Delta um. Fügt das Delta genau an der
+// Position Text ein, steht sie danach hinter dem eingefügten Text.
+export function transformPosition(position, delta) {
+  return new Delta(delta).transformPosition(position, false)
+}
+
+// Rechnet zwei Deltas am selben Text aneinander um. Gibt die frühere so
+// zurück, wie sie nach der späteren aussähe, und die spätere so, dass sie
+// nach der früheren gilt. Treffen zwei Einfügungen dieselbe Stelle, steht die
+// der früheren vorn.
+export function transformDeltas(earlier, later) {
+  const earlierDelta = new Delta(earlier)
+  const laterDelta = new Delta(later)
+
+  return [
+    laterDelta.transform(earlierDelta, false).ops,
+    earlierDelta.transform(laterDelta, true).ops,
+  ]
+}
+
+// Fasst zwei aufeinanderfolgende Deltas am selben Text zu einem zusammen.
+export function composeDeltas(first, second) {
+  return new Delta(first).compose(new Delta(second)).ops
+}

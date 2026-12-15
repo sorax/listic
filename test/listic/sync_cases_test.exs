@@ -1,7 +1,7 @@
 defmodule Listic.SyncCasesTest do
   @moduledoc """
   Läuft die gemeinsame Fallsammlung `test/fixtures/sync_cases.json` durch,
-  dieselbe Datei, die später auch `node --test` liest.
+  dieselbe Datei, die auch `node --test` liest (`assets/test/sync/cases.test.mjs`).
 
   Die Datei hat zwei Listen. Stand und Änderungen stehen darin in ihrer
   JSON-Form (`Listic.Sync.State`, `Listic.Sync`).
