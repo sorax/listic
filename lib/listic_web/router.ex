@@ -17,7 +17,8 @@ defmodule ListicWeb.Router do
   scope "/", ListicWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    live "/", OutlineLive.Index, :index
+    live "/listen/:id", OutlineLive.Show, :show
   end
 
   # Other scopes may use custom stacks.

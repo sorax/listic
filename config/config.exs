@@ -56,7 +56,11 @@ config :spark,
 
 config :listic,
   ecto_repos: [Listic.Repo],
+  ash_domains: [Listic.Outlines],
   generators: [timestamp_type: :utc_datetime]
+
+# The user interface is German
+config :listic, ListicWeb.Gettext, default_locale: "de"
 
 # Configure the endpoint
 config :listic, ListicWeb.Endpoint,

@@ -1,0 +1,74 @@
+## "msgid"s in this file come from POT (.pot) files.
+###
+### Do not add, change, or remove "msgid"s manually here as
+### they're tied to the ones in the corresponding POT file
+### (with the same domain).
+###
+### Use "mix gettext.extract --merge" or "mix gettext.merge"
+### to merge POT files into PO files.
+msgid ""
+msgstr ""
+"Language: de\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: lib/listic_web/components/core_components.ex:378
+#, elixir-autogen, elixir-format
+msgid "Actions"
+msgstr "Aktionen"
+
+#: lib/listic_web/components/layouts.ex:81
+#: lib/listic_web/components/layouts.ex:96
+#, elixir-autogen, elixir-format
+msgid "Attempting to reconnect"
+msgstr "Verbindung wird wiederhergestellt"
+
+#: lib/listic_web/live/outline_live/index.ex:34
+#, elixir-autogen, elixir-format
+msgid "Creating …"
+msgstr "Wird angelegt …"
+
+#: lib/listic_web/live/outline_live/index.ex:14
+#: lib/listic_web/live/outline_live/index.ex:29
+#, elixir-autogen, elixir-format
+msgid "Lists"
+msgstr "Listen"
+
+#: lib/listic_web/live/outline_live/index.ex:38
+#, elixir-autogen, elixir-format
+msgid "New list"
+msgstr "Neue Liste"
+
+#: lib/listic_web/live/outline_live/index.ex:48
+#, elixir-autogen, elixir-format
+msgid "No lists yet."
+msgstr "Noch keine Listen."
+
+#: lib/listic_web/components/layouts.ex:88
+#, elixir-autogen, elixir-format
+msgid "Something went wrong!"
+msgstr "Etwas ist schiefgelaufen!"
+
+#: lib/listic_web/live/outline_live/title.ex:10
+#, elixir-autogen, elixir-format
+msgid "Untitled"
+msgstr "Ohne Titel"
+
+#: lib/listic_web/components/layouts.ex:73
+#, elixir-autogen, elixir-format
+msgid "We can't find the internet"
+msgstr "Keine Verbindung zum Internet"
+
+#: lib/listic_web/components/core_components.ex:84
+#, elixir-autogen, elixir-format
+msgid "close"
+msgstr "Schließen"
+
+#: lib/listic_web/live/outline_live/show.ex:39
+#, elixir-autogen, elixir-format
+msgid "Back to overview"
+msgstr "Zur Übersicht"
+
+#: lib/listic_web/live/outline_live/show.ex:24
+#, elixir-autogen, elixir-format
+msgid "This list does not exist."
+msgstr "Diese Liste gibt es nicht."
