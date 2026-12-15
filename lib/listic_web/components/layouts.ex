@@ -20,7 +20,7 @@ defmodule ListicWeb.Layouts do
 
   ## Examples
 
-      <Layouts.app flash={@flash}>
+      <Layouts.app flash={@flash} current_editor={@current_editor} return_to={~p"/"}>
         <h1>Content</h1>
       </Layouts.app>
 
