@@ -31,7 +31,7 @@ defmodule Listic.OutlineServer do
   use GenServer, restart: :temporary
 
   alias Listic.Editor
-  alias Listic.Outlines
+  alias Listic.OutlineStore
   alias Listic.Sync
   alias Listic.Sync.State
 
@@ -111,7 +111,7 @@ defmodule Listic.OutlineServer do
   end
 
   defp start(outline_id) do
-    with {:ok, state} <- load(outline_id) do
+    with {:ok, state} <- OutlineStore.load(outline_id) do
       case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {outline_id, state}}) do
         {:ok, server} -> {:ok, server}
         {:error, {:already_started, server}} -> {:ok, server}
@@ -134,39 +134,24 @@ defmodule Listic.OutlineServer do
        process: Ecto.UUID.generate(),
        revision: 0,
        state: state,
+       written: state,
+       changed_at: nil,
+       save_due: nil,
+       save_timer: nil,
        history: [],
-       history_ms: history_ms(),
+       config: config(),
        connections: %{}
      }}
   end
 
-  defp history_ms do
-    :listic |> Application.get_env(__MODULE__, []) |> Keyword.get(:history_ms, 60_000)
-  end
+  defp config do
+    config = Application.get_env(:listic, __MODULE__, [])
 
-  defp load(outline_id) do
-    case Outlines.get_outline(outline_id, load: [:items]) do
-      {:ok, outline} -> {:ok, to_state(outline)}
-      {:error, %Ash.Error.Invalid{}} -> {:error, :not_found}
-      {:error, error} -> raise error
-    end
-  end
-
-  defp to_state(outline) do
-    items =
-      outline.items
-      |> Enum.sort_by(& &1.position)
-      |> Enum.map(
-        &%{
-          id: &1.id,
-          parent: &1.parent_id,
-          text: &1.text,
-          checked: &1.checked,
-          deleted: &1.deleted_at != nil
-        }
-      )
-
-    State.new(outline.title, items)
+    %{
+      history_ms: Keyword.get(config, :history_ms, 60_000),
+      save_delay_ms: Keyword.get(config, :save_delay_ms, 2_000),
+      save_max_delay_ms: Keyword.get(config, :save_max_delay_ms, 5_000)
+    }
   end
 
   @impl GenServer
@@ -198,12 +183,61 @@ defmodule Listic.OutlineServer do
   end
 
   def handle_cast({:leave, pid}, server) do
-    {:noreply, remove_connection(server, pid)}
+    {:noreply, leave_connection(server, pid)}
   end
 
   @impl GenServer
   def handle_info({:DOWN, _ref, :process, pid, _reason}, server) do
-    {:noreply, remove_connection(server, pid)}
+    {:noreply, leave_connection(server, pid)}
+  end
+
+  # Ein Zeitgeber, den der Prozess schon ersetzt hat, kann noch zugestellt
+  # werden; er zählt nicht mehr.
+  def handle_info({:timeout, timer, :save}, %{save_timer: timer} = server) do
+    {:noreply, save(server)}
+  end
+
+  def handle_info({:timeout, _stale, _event}, server), do: {:noreply, server}
+
+  # Geht die letzte Verbindung, schreibt der Prozess sofort.
+  defp leave_connection(server, pid) do
+    server = remove_connection(server, pid)
+    if server.connections == %{}, do: save(server), else: server
+  end
+
+  defp save(%{changed_at: nil} = server), do: server
+
+  defp save(server) do
+    server = cancel_save_timer(server)
+
+    :ok = OutlineStore.save(server.outline_id, server.written, server.state, server.changed_at)
+
+    :telemetry.execute([:listic, :outline_server, :save], %{}, %{
+      outline_id: server.outline_id,
+      result: :ok
+    })
+
+    %{server | written: server.state, changed_at: nil, save_due: nil}
+  end
+
+  # Geschrieben wird `save_delay_ms` nach der letzten Änderung, spätestens aber
+  # `save_max_delay_ms` nach der ersten ungeschriebenen.
+  defp mark_changed(server, now) do
+    due = server.save_due || now + server.config.save_max_delay_ms
+    server = %{server | changed_at: DateTime.utc_now(), save_due: due}
+    schedule_save(server, max(0, min(server.config.save_delay_ms, due - now)))
+  end
+
+  defp schedule_save(server, delay) do
+    server = cancel_save_timer(server)
+    %{server | save_timer: :erlang.start_timer(delay, self(), :save)}
+  end
+
+  defp cancel_save_timer(%{save_timer: nil} = server), do: server
+
+  defp cancel_save_timer(server) do
+    :erlang.cancel_timer(server.save_timer)
+    %{server | save_timer: nil}
   end
 
   defp submit_change(server, connection, submission) do
@@ -256,10 +290,11 @@ defmodule Listic.OutlineServer do
     history =
       Enum.take_while(
         [%{revision: revision, change: change, at: now} | server.history],
-        &(now - &1.at < server.history_ms)
+        &(now - &1.at < server.config.history_ms)
       )
 
-    server = %{server | revision: revision, state: state, history: history}
+    server =
+      mark_changed(%{server | revision: revision, state: state, history: history}, now)
 
     broadcast(
       server,

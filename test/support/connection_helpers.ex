@@ -5,13 +5,22 @@ defmodule Listic.ConnectionHelpers do
   Jede Verbindung läuft in einem eigenen Prozess. Sie leitet alles, was sie
   vom Listen-Prozess bekommt, als `{:stream, pid, event}` an den Test weiter
   und reicht auf Zuruf ein, tritt erneut bei oder verlässt die Liste.
+
+  Der Listen-Prozess schreibt über die Datenbankverbindung des Tests. Am
+  Testende wird er beendet, nachdem die Verbindungen beendet sind und bevor
+  die Datenbankverbindung des Tests endet; so schreibt er alles, was noch
+  ungeschrieben ist, solange er sie noch nutzen darf.
   """
   import ExUnit.Assertions
   import ExUnit.Callbacks
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias Listic.OutlineServer
 
-  @doc "Startet eine Verbindung, die der Liste beitritt."
+  @doc """
+  Startet eine Verbindung, die der Liste beitritt, und erlaubt dem
+  Listen-Prozess die Datenbankverbindung des Tests.
+  """
   def connect(outline_id, editor) do
     test = self()
 
@@ -24,7 +33,28 @@ defmodule Listic.ConnectionHelpers do
       )
 
     assert_receive {:joined, ^pid, joined}
+    allow_database(joined.server)
     %{pid: pid, joined: joined}
+  end
+
+  @doc """
+  Erlaubt einem Listen-Prozess die Datenbankverbindung des Tests und beendet
+  ihn geordnet am Testende.
+
+  `on_exit/2`-Rückrufe laufen erst, wenn die Verbindungen des Tests beendet
+  sind, und in umgekehrter Reihenfolge ihres Anlegens; dieser also vor dem
+  Ende der Datenbankverbindung aus `Listic.DataCase`.
+  """
+  def allow_database(server) do
+    Sandbox.allow(Listic.Repo, self(), server)
+
+    on_exit(fn ->
+      try do
+        GenServer.stop(server)
+      catch
+        :exit, _ended -> :ok
+      end
+    end)
   end
 
   defp run_connection(test, outline_id, editor) do
