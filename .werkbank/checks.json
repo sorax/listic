@@ -10,7 +10,8 @@
       "cwd": ".",
       "timeout_ms": 900000,
       "requires": [
-        "mix"
+        "mix",
+        "node"
       ]
     }
   ]

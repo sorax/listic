@@ -53,6 +53,7 @@ defmodule Listic.MixProject do
        app: false,
        compile: false,
        depth: 1},
+      {:delta, "~> 0.4"},
       {:dns_cluster, "~> 0.2.0"},
       {:ecto_sql, "~> 3.13"},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
@@ -96,7 +97,11 @@ defmodule Listic.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ash.setup --quiet", "test"],
-      "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
+      "assets.setup": [
+        "tailwind.install --if-missing",
+        "esbuild.install --if-missing",
+        "cmd npm i --prefix assets"
+      ],
       "assets.build": ["compile", "tailwind listic", "esbuild listic"],
       "assets.deploy": [
         "tailwind listic --minify",
