@@ -300,6 +300,48 @@ defmodule Listic.OutlineServerTest do
       assert state.children[first.id] == [second.id]
     end
 
+    test "haken zwei Verbindungen auf derselben Revision denselben Eintrag um, gilt überall der Wert der später eingereihten" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "a1", 0, check(item.id, true))
+      submit(bob, "b1", 0, check(item.id, false))
+
+      [{via_alice, later}, {via_bob, later}] =
+        for connection <- [alice, bob] do
+          Enum.reduce(1..2, {connection.joined.state, nil}, fn revision, {state, _later} ->
+            assert {:accepted, %{revision: ^revision, change: change}} = next_event(connection)
+            assert {:ok, state} = Sync.apply_change(state, change)
+            {state, change}
+          end)
+        end
+
+      assert via_alice == via_bob
+      assert via_alice == connect(outline.id, @carol).joined.state
+
+      # Welche zuerst eingereiht wird, legt der Listen-Prozess fest; es gilt
+      # der Wert der später eingereihten.
+      assert via_alice.items[item.id].checked == later["value"]
+    end
+
+    test "das Abhaken eines gelöschten Eintrags wird dem Absender abgelehnt, die Revision bleibt" do
+      outline = Outlines.create_outline!()
+      gone = seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "a1", 0, check(gone.id, true))
+      assert next_event(alice) == {:rejected, %{id: "a1", reason: :deleted_item}}
+
+      submit(alice, "a2", 0, check(Ecto.UUID.generate(), true))
+      assert next_event(alice) == {:rejected, %{id: "a2", reason: :unknown_item}}
+
+      state = connect(outline.id, @bob).joined.state
+      refute state.items[gone.id].checked
+    end
+
     test "eine ungültige Änderung wird nur dem Absender abgelehnt, die Revision bleibt" do
       outline = Outlines.create_outline!()
       alice = connect(outline.id, @alice)

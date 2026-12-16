@@ -194,6 +194,33 @@ defmodule Listic.OutlineServerCursorTest do
                 %{connection: alice.joined.connection, cursor: cursor(below, 2, 2), revision: 5}}
     end
 
+    test "hakt jemand den Eintrag eines Cursors ab, bleibt der Cursor, wo er war",
+         %{outline: outline, item: item, alice: alice, bob: bob} do
+      submit(bob, "b1", 0, insert(item, 0, "Milch"))
+      for connection <- [alice, bob], do: assert({:accepted, _change} = next_event(connection))
+
+      report_cursor(alice, 1, %{target: item, anchor: 1, head: 4})
+      assert {:cursor, _alice} = next_event(bob)
+
+      submit(bob, "b2", 1, check(item, true))
+      submit(bob, "b3", 2, check(item, false))
+
+      for revision <- 2..3, connection <- [alice, bob] do
+        assert {:accepted, %{revision: ^revision}} = next_event(connection)
+      end
+
+      carol = connect(outline.id, @carol)
+      assert carol.joined.state.cursors[alice.joined.connection] == cursor(item, 1, 4)
+      assert {:joined, _carol} = next_event(bob)
+
+      # Eine Meldung von vor dem Abhaken wird unverändert nachgezogen.
+      report_cursor(alice, 1, %{target: item, anchor: 2, head: 2})
+
+      assert next_event(bob) ==
+               {:cursor,
+                %{connection: alice.joined.connection, cursor: cursor(item, 2, 2), revision: 3}}
+    end
+
     test "geht eine Verbindung, ist ihr Cursor weg",
          %{outline: outline, item: item, alice: alice, bob: bob} do
       report_cursor(bob, 0, %{target: item, anchor: 0, head: 0})
