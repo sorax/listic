@@ -15,8 +15,8 @@ describe("plainLine", () => {
     assert.equal(plainLine("Äpfel 🍎"), "Äpfel 🍎")
   })
 
-  test("entfernt NUL-Zeichen", () => {
-    assert.equal(plainLine("a\u0000b"), "ab")
+  test("lässt NUL-Zeichen stehen; eine Änderung mit ihnen lehnt der Server ab", () => {
+    assert.equal(plainLine("a\u0000b"), "a\u0000b")
   })
 })
 

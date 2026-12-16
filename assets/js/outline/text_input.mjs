@@ -4,10 +4,11 @@
 
 import Delta from "quill-delta"
 
-// Hält einen Text auf einer Zeile Klartext: Zeilenumbrüche werden zu
-// Leerzeichen, NUL-Zeichen fallen weg.
+// Hält einen Text auf einer Zeile: Zeilenumbrüche werden zu Leerzeichen.
+// Alles andere, was der Sync-Kern nicht annimmt, etwa NUL-Zeichen, lehnt
+// der Server ab, und die Anzeige springt sichtbar zurück.
 export function plainLine(text) {
-  return text.replace(/\r\n|\r|\n/g, " ").replaceAll("\u0000", "")
+  return text.replace(/\r\n|\r|\n/g, " ")
 }
 
 // Das Delta einer Eingabe, formuliert auf dem angezeigten Text `view`, oder
