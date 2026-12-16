@@ -1,16 +1,18 @@
 // Zufallssimulation: mehrere Sync-Module und ein Server-Modell aus denselben
-// zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen und Anlegen),
-// Einreichungen, Verarbeitung beim Server und Zustellungen sind zufällig
-// verzahnt; der Zufall hat einen festen Startwert und kommt ohne weiteres
-// Paket aus. Am
-// Ende zeigt jedes Modul denselben Stand wie das Server-Modell, der Nachweis
-// aus ADR 0001.
+// zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen, Anlegen und
+// Verschieben, auch ungültiges), Einreichungen, Verarbeitung beim Server und
+// Zustellungen sind zufällig verzahnt; der Zufall hat einen festen Startwert
+// und kommt ohne weiteres Paket aus. Am Ende zeigt jedes Modul denselben
+// Stand wie das Server-Modell, der Nachweis aus ADR 0001.
 //
 // Weil der Server das letzte Wort hat, folgt das Ende fast von selbst. Die
 // Simulation prüft deshalb unterwegs zusätzlich, dass keine Eingabe verloren
 // geht oder springt: Die Annahme der eigenen Änderung lässt die Anzeige
-// unverändert, und abgelehnt wird nur, was auf keinem Stand gilt, und nur
-// diese eine Eingabe, ohne gültiges Tippen daneben.
+// unverändert. Abgelehnt wird Tippen nur, wenn es auf keinem Stand gilt, und
+// nur diese eine Eingabe, ohne gültiges Tippen daneben, oder wenn es in
+// einem eigenen Eintrag steht, dessen Anlegen abgelehnt wurde. Anlegen und
+// Verschieben dürfen scheitern, wenn eine andere Verschiebung ihren Platz
+// verändert hat oder sie einen Kreis schließen würden.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
@@ -95,6 +97,8 @@ class Client {
     this.connection = server.join()
     this.outbox = []
     this.pending = null
+    // Die eigenen neuen Einträge, deren Anlegen der Server abgelehnt hat.
+    this.lost = new Set()
 
     let next = 0
     let nextItem = 0
@@ -145,6 +149,21 @@ class Client {
     else this.sync.create({parent: null, after: null, focus})
   }
 
+  // Ein Verschieben: ein sichtbarer Eintrag unter ein zufälliges Elternteil,
+  // hinter einen sichtbaren Unter-Eintrag davon oder als ersten. Das kann
+  // einen Kreis schließen; selten kommt der Vorgänger auch von einem anderen
+  // Elternteil.
+  move(rand) {
+    const view = fromWire(this.sync.view())
+    const items = visibleItems(view)
+    const item = rand.pick(items)
+    const parent = rand.pick([null, ...items])
+    const candidates =
+      rand.next() < 0.1 ? items : (view.children.get(parent) ?? []).filter((id) => !isDeleted(view, id))
+
+    this.sync.move({item, parent, after: rand.pick([null, ...candidates])})
+  }
+
   send() {
     const submission = this.sync.nextSubmission()
     if (!submission) return false
@@ -168,8 +187,8 @@ class Client {
 
     if (message.type === "rejected") {
       assert.equal(message.id, this.pending.id)
-      assert.equal(message.reason, "line_break", "abgelehnt wurde eine Eingabe, die gelten müsste")
-      assert.deepEqual(insertedTexts(this.pending.change), ["\n"], "die Ablehnung nahm gültiges Tippen mit")
+      this.assertRejectable(this.pending.change, message.reason)
+      if (this.pending.change.type === "create") this.lost.add(this.pending.change.item)
       this.pending = null
       this.sync.rejected(message)
       return
@@ -187,6 +206,25 @@ class Client {
     this.sync.accepted(message)
     assert.deepEqual(this.sync.view(), before, "die Annahme der eigenen Änderung veränderte die Anzeige")
   }
+
+  assertRejectable(change, reason) {
+    const lost = namedItems(change).some((id) => this.lost.has(id))
+
+    if (change.type === "text" && reason === "line_break") {
+      assert.deepEqual(insertedTexts(change), ["\n"], "die Ablehnung nahm gültiges Tippen mit")
+    } else if (reason === "unknown_item") {
+      assert.ok(lost, "abgelehnt wurde eine Änderung an einem Eintrag, den es geben müsste")
+    } else {
+      assert.notEqual(change.type, "text", `abgelehnt wurde Tippen, das gelten müsste: ${reason}`)
+      assert.ok(["cycle", "not_a_child"].includes(reason), `unerwarteter Grund ${reason}`)
+    }
+  }
+}
+
+// Die Einträge, die eine Änderung nennt.
+function namedItems(change) {
+  if (change.type === "text") return change.edits.map(({target}) => target)
+  return [change.item, change.parent, change.after].filter((id) => id !== null)
 }
 
 function visibleItems(state) {
@@ -210,6 +248,25 @@ function codePointBoundaries(text) {
   return boundaries
 }
 
+// Der Baum ist gültig: Jeder Eintrag steht genau einmal unter seinem
+// Elternteil, und über keinem Eintrag schließt sich ein Kreis.
+function assertTree(state) {
+  const placed = [...state.children.entries()].flatMap(([parent, ids]) => {
+    for (const id of ids) assert.equal(state.items.get(id).parent, parent)
+    return ids
+  })
+
+  assert.deepEqual([...placed].sort(), [...state.items.keys()].sort(), "ein Eintrag steht nicht genau einmal im Baum")
+
+  for (const id of state.items.keys()) {
+    const seen = new Set()
+    for (let current = id; current !== null; current = state.items.get(current).parent) {
+      assert.ok(!seen.has(current), `über ${id} schließt sich ein Kreis`)
+      seen.add(current)
+    }
+  }
+}
+
 function assertCursorInText(client) {
   const cursor = client.sync.cursor()
   if (!cursor) return
@@ -226,12 +283,13 @@ function simulate(seed) {
 
   for (let step = 0; step < STEPS; step++) {
     const client = rand.pick(clients)
-    const action = rand.int(9)
+    const action = rand.int(10)
 
     if (action < 2) client.type(rand)
     else if (action === 2) client.create(rand)
-    else if (action < 5) client.send()
-    else if (action < 7) client.arrive()
+    else if (action === 3) client.move(rand)
+    else if (action < 6) client.send()
+    else if (action < 8) client.arrive()
     else client.receive()
 
     assertCursorInText(client)
@@ -269,6 +327,11 @@ describe("Zufallssimulation", () => {
         server.history.some((change) => change.type === "create"),
         "der Server hat kein Anlegen angenommen",
       )
+      assert.ok(
+        server.history.some((change) => change.type === "move"),
+        "der Server hat kein Verschieben angenommen",
+      )
+      assertTree(server.state)
       for (const client of clients) {
         assert.deepEqual(client.sync.view(), toWire(server.state))
       }

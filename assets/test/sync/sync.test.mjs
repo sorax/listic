@@ -249,6 +249,94 @@ describe("Anlegen", () => {
   })
 })
 
+function moveChange(item, parent, after) {
+  return {type: "move", item, parent, after}
+}
+
+describe("Verschieben", () => {
+  test("ein eigenes Verschieben erscheint sofort samt allem darunter und geht hinaus; der eigene Cursor bleibt an derselben Textstelle", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot", children: [{id: "c", text: "Butter"}]}], {revision: 2})
+    sync.select({target: "b", anchor: 1, head: 3})
+
+    sync.move({item: "b", parent: "a", after: null})
+
+    assert.deepEqual(ids(sync.view().items), [["a", [["b", ["c"]]]]])
+    assert.deepEqual(sync.cursor(), {target: "b", anchor: 1, head: 3})
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 2,
+      change: moveChange("b", "a", null),
+    })
+  })
+
+  test("ein fehlerhaft aufgebautes Verschieben wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    assert.throws(() => sync.move({item: 1, parent: null, after: null}), TypeError)
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("verschiebt ein anderer denselben Eintrag früher eingereiht, gilt danach die eigene, später eingereihte Verschiebung", () => {
+    const sync = loaded([{id: "a", text: "eins"}, {id: "b", text: "zwei"}, {id: "c", text: "drei"}])
+    sync.move({item: "c", parent: "a", after: null})
+    const submission = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "other-1", change: moveChange("c", "b", null), sender: OTHER})
+    assert.deepEqual(ids(sync.view().items), [["a", ["c"]], "b"])
+
+    sync.accepted({revision: 2, id: submission.id, change: submission.change, sender: OWN})
+    assert.deepEqual(ids(sync.view().items), [["a", ["c"]], "b"])
+  })
+
+  test("verschiebt ein anderer denselben Eintrag später eingereiht, gilt danach seine Verschiebung", () => {
+    const sync = loaded([{id: "a", text: "eins"}, {id: "b", text: "zwei"}, {id: "c", text: "drei"}])
+    sync.move({item: "c", parent: "a", after: null})
+    const submission = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: submission.id, change: submission.change, sender: OWN})
+    sync.accepted({revision: 2, id: "other-1", change: moveChange("c", "b", null), sender: OTHER})
+
+    assert.deepEqual(ids(sync.view().items), ["a", ["b", ["c"]]])
+  })
+
+  test("würde das eigene Verschieben nach einem fremden einen Kreis schließen, überspringt die Anzeige es und springt nach der Ablehnung zurück", () => {
+    const sync = loaded([{id: "a", text: "eins"}, {id: "b", text: "zwei"}])
+    sync.move({item: "a", parent: "b", after: null})
+    const submission = sync.nextSubmission()
+    assert.deepEqual(ids(sync.view().items), [["b", ["a"]]])
+
+    sync.accepted({revision: 1, id: "other-1", change: moveChange("b", "a", null), sender: OTHER})
+    assert.deepEqual(ids(sync.view().items), [["a", ["b"]]])
+
+    sync.rejected({id: submission.id, reason: "cycle"})
+    assert.deepEqual(ids(sync.view().items), [["a", ["b"]]])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("ein fremdes Verschieben des eigenen Eintrags oder eines darüber lässt den eigenen Cursor in seinem Eintrag", () => {
+    const sync = loaded([{id: "a", text: "eins"}, {id: "b", text: "zwei", children: [{id: "c", text: "drei"}]}])
+    sync.select({target: "c", anchor: 2, head: 2})
+
+    sync.accepted({revision: 1, id: "other-1", change: moveChange("b", "a", null), sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: moveChange("c", null, null), sender: OTHER})
+
+    assert.deepEqual(ids(sync.view().items), ["c", ["a", ["b"]]])
+    assert.deepEqual(sync.cursor(), {target: "c", anchor: 2, head: 2})
+  })
+
+  test("Tippen im Eintrag, solange sein Verschieben wartet, geht danach als eigene Änderung hinaus", () => {
+    const sync = loaded([{id: "a", text: "eins"}, {id: "b", text: "zwei"}])
+    sync.move({item: "b", parent: "a", after: null})
+    sync.edit("b", [{retain: 4}, {insert: "!"}], {target: "b", anchor: 5, head: 5})
+
+    assert.deepEqual(sync.view().items[0].children.map((child) => child.text), ["zwei!"])
+    const first = sync.nextSubmission()
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 4}, {insert: "!"}]))
+  })
+})
+
 describe("Ablehnung", () => {
   test("die Anzeige zeigt die abgelehnte Änderung nicht mehr, und die übrigen wartenden werden weiter eingereicht", () => {
     const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}], {revision: 5})

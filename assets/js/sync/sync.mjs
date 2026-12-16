@@ -118,6 +118,20 @@ export class Sync {
     return item
   }
 
+  // Verschiebt den Eintrag `item` samt allem darunter unter `parent` (`null`
+  // für die oberste Ebene), direkt hinter den Vorgänger `after`, ohne
+  // Vorgänger als ersten; alles gemessen am angezeigten Stand. Der eigene
+  // Cursor bleibt, wo er ist, auch im verschobenen Eintrag. Wirft einen
+  // `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie bei `edit`
+  // entscheidet allein der Server, ob das Verschieben gilt.
+  move({item, parent, after}) {
+    const change = {type: "move", item, parent, after}
+    if (!wellFormed(change)) throw new TypeError("Verschieben ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#refresh()
+  }
+
   // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie
   // fremde. Steht `id` vorn in der Warteschlange, ist es die eigene, die
   // unterwegs war; jede andere gilt als fremd und wird durch die

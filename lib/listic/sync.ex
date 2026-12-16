@@ -9,7 +9,7 @@ defmodule Listic.Sync do
   ## Datenform der Änderungen
 
   Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Bisher gibt es
-  zwei Arten.
+  drei Arten.
 
   „Text ändern“:
 
@@ -29,6 +29,15 @@ defmodule Listic.Sync do
   Elternteil `parent`; ohne Vorgänger (`null`) als ersten unter dem
   Elternteil, ohne Elternteil (`null`) auf oberster Ebene. Die neue ID ist
   eine UUID in Kleinbuchstaben, die der Absender erzeugt.
+
+  „Verschieben“:
+
+      {"type": "move", "item": "c", "parent": "a", "after": "b"}
+
+  setzt den Eintrag `item` samt allem darunter direkt hinter den Vorgänger
+  `after` unter das Elternteil `parent`, mit denselben Angaben für Elternteil
+  und Vorgänger wie beim Anlegen. Steht der Eintrag schon dort, wohin er
+  soll, etwa hinter sich selbst, bleibt er an seinem Platz.
 
   Kennung, Prozess-Kennung und Revision gehören nicht zur Änderung selbst,
   sondern zu ihrem Einreichen beim Listen-Prozess.
@@ -53,6 +62,8 @@ defmodule Listic.Sync do
     nicht speichern kann.
   - `:id_taken`: Die neue ID ist schon vergeben, auch an einen gelöschten Eintrag.
   - `:not_a_child`: Der Vorgänger ist kein Unter-Eintrag des genannten Elternteils.
+  - `:cycle`: Das neue Elternteil eines Verschiebens ist der Eintrag selbst oder
+    einer der Einträge darunter.
   """
   @type reason ::
           :malformed
@@ -64,6 +75,7 @@ defmodule Listic.Sync do
           | :nul_character
           | :id_taken
           | :not_a_child
+          | :cycle
 
   @doc """
   Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
@@ -82,6 +94,13 @@ defmodule Listic.Sync do
       when map_size(change) == 4 and is_binary(item) and (is_binary(parent) or is_nil(parent)) and
              (is_binary(predecessor) or is_nil(predecessor)),
       do: uuid?(item)
+
+  def well_formed?(
+        %{"type" => "move", "item" => item, "parent" => parent, "after" => predecessor} = change
+      )
+      when map_size(change) == 4 and is_binary(item) and (is_binary(parent) or is_nil(parent)) and
+             (is_binary(predecessor) or is_nil(predecessor)),
+      do: true
 
   def well_formed?(_change), do: false
 
@@ -110,6 +129,7 @@ defmodule Listic.Sync do
       not well_formed?(change) -> {:error, :malformed}
       change["type"] == "text" -> apply_text(state, change["edits"])
       change["type"] == "create" -> apply_create(state, change)
+      change["type"] == "move" -> apply_move(state, change)
     end
   end
 
@@ -121,6 +141,23 @@ defmodule Listic.Sync do
          :ok <- check_child(state, parent, predecessor) do
       {:ok, State.insert_item(state, item, parent, predecessor)}
     end
+  end
+
+  # Verschieben lässt alle Cursor unverändert; sie bleiben in ihrem Eintrag.
+  defp apply_move(state, %{"item" => item, "parent" => parent, "after" => predecessor}) do
+    with :ok <- check_target(state, item),
+         :ok <- check_optional_item(state, parent),
+         :ok <- check_optional_item(state, predecessor),
+         :ok <- check_no_cycle(state, item, parent),
+         :ok <- check_child(state, parent, predecessor) do
+      {:ok, State.move_item(state, item, parent, predecessor)}
+    end
+  end
+
+  # Das neue Elternteil ist weder der Eintrag selbst noch einer darunter: Der
+  # Eintrag steht nicht über dem neuen Elternteil.
+  defp check_no_cycle(state, item, parent) do
+    if item in State.self_and_ancestors(state, parent), do: {:error, :cycle}, else: :ok
   end
 
   defp check_new_id(state, id),
@@ -182,7 +219,7 @@ defmodule Listic.Sync do
   @spec transform_cursor(State.cursor() | nil, change()) :: State.cursor() | nil
   def transform_cursor(nil, _change), do: nil
 
-  def transform_cursor(cursor, %{"type" => "create"}), do: cursor
+  def transform_cursor(cursor, %{"type" => type}) when type in ["create", "move"], do: cursor
 
   def transform_cursor(cursor, %{"type" => "text", "edits" => edits}) do
     Enum.reduce(edits, cursor, fn edit, cursor ->

@@ -437,6 +437,228 @@
       "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
       "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a", "text": "x"},
       "rejected": "malformed"
+    },
+    {
+      "name": "Verschieben macht einen Eintrag zum letzten Unter-Eintrag seines Vorgängers",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "move", "item": "c", "parent": "a", "after": "b"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}]}]}
+    },
+    {
+      "name": "Verschieben unter einen Eintrag ohne Unter-Einträge macht den Eintrag zu seinem ersten",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}]},
+      "change": {"type": "move", "item": "b", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}]}
+    },
+    {
+      "name": "Verschieben nimmt alle Einträge darunter mit",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei", "children": [{"id": "d", "text": "vier"}]}]}]},
+      "change": {"type": "move", "item": "b", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei", "children": [{"id": "d", "text": "vier"}]}]}]}]}
+    },
+    {
+      "name": "Verschieben holt einen Eintrag eine Ebene hoch hinter sein Elternteil, die nachfolgenden Geschwister bleiben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}, {"id": "d", "text": "vier"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "c", "parent": null, "after": "a"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}, {"id": "d", "text": "vier"}]}, {"id": "c", "text": "drei"}, {"id": "e", "text": "fünf"}]}
+    },
+    {
+      "name": "Verschieben tauscht einen Eintrag mit dem Nachbarn darüber",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "move", "item": "c", "parent": null, "after": "a"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "c", "text": "drei"}, {"id": "b", "text": "zwei"}]}
+    },
+    {
+      "name": "Verschieben ohne Vorgänger setzt den Eintrag an den Anfang",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}]},
+      "change": {"type": "move", "item": "b", "parent": null, "after": null},
+      "expected": {"title": "", "items": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "a", "text": "eins"}]}
+    },
+    {
+      "name": "Verschieben tauscht einen Eintrag mit dem Nachbarn darunter",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "move", "item": "a", "parent": null, "after": "b"},
+      "expected": {"title": "", "items": [{"id": "b", "text": "zwei"}, {"id": "a", "text": "eins"}, {"id": "c", "text": "drei"}]}
+    },
+    {
+      "name": "Verschieben unter einen tief verschachtelten Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}]}, {"id": "d", "text": "vier"}]},
+      "change": {"type": "move", "item": "d", "parent": "c", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei", "children": [{"id": "d", "text": "vier"}]}]}]}]}
+    },
+    {
+      "name": "Verschieben setzt den Eintrag direkt hinter den Vorgänger, auch vor gelöschte Geschwister",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "x", "text": "weg", "deleted": true}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "move", "item": "c", "parent": null, "after": "a"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "c", "text": "drei"}, {"id": "x", "text": "weg", "deleted": true}, {"id": "b", "text": "zwei"}]}
+    },
+    {
+      "name": "Verschieben ohne Vorgänger setzt den Eintrag auch vor gelöschte erste Unter-Einträge",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "x", "text": "weg", "deleted": true}]}, {"id": "b", "text": "zwei"}]},
+      "change": {"type": "move", "item": "b", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}, {"id": "x", "text": "weg", "deleted": true}]}]}
+    },
+    {
+      "name": "Verschieben nimmt gelöschte Einträge darunter mit",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei", "children": [{"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}]}]},
+      "change": {"type": "move", "item": "b", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}]}]}]}
+    },
+    {
+      "name": "Verschieben hinter sich selbst lässt den Eintrag an seinem Platz",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "move", "item": "b", "parent": null, "after": "b"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei"}, {"id": "c", "text": "drei"}]}
+    },
+    {
+      "name": "Verschieben lässt alle Cursor unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}], "cursors": {"k1": {"target": "b", "anchor": 1, "head": 3}, "k2": {"target": "c", "anchor": 0, "head": 0}, "k3": {"target": "title", "anchor": 0, "head": 0}}},
+      "change": {"type": "move", "item": "b", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}]}], "cursors": {"k1": {"target": "b", "anchor": 1, "head": 3}, "k2": {"target": "c", "anchor": 0, "head": 0}, "k3": {"target": "title", "anchor": 0, "head": 0}}}
+    },
+    {
+      "name": "Abgelehnt: Der verschobene Eintrag existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "q", "parent": null, "after": null},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der verschobene Eintrag ist selbst gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "x", "parent": null, "after": null},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem verschobenen ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "y", "parent": null, "after": null},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel lässt sich nicht verschieben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "title", "parent": null, "after": null},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Das neue Elternteil existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": "q", "after": null},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Das neue Elternteil ist selbst gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": "x", "after": null},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem neuen Elternteil ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": "y", "after": null},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel ist kein Elternteil beim Verschieben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": "title", "after": null},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger beim Verschieben existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": null, "after": "q"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger beim Verschieben ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": null, "after": "x"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger beim Verschieben steht unter einem anderen Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": null, "after": "b"},
+      "rejected": "not_a_child"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger beim Verschieben ist das Elternteil selbst",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": "a", "after": "a"},
+      "rejected": "not_a_child"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag lässt sich nicht unter sich selbst verschieben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "a", "parent": "a", "after": null},
+      "rejected": "cycle"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag lässt sich nicht unter seinen Unter-Eintrag verschieben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "a", "parent": "b", "after": null},
+      "rejected": "cycle"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag lässt sich nicht unter einen tieferen Eintrag darunter verschieben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "a", "parent": "c", "after": null},
+      "rejected": "cycle"
+    },
+    {
+      "name": "Abgelehnt: Ein Kreis geht vor einem Vorgänger unter anderem Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "a", "parent": "b", "after": "e"},
+      "rejected": "cycle"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Verschieben ohne Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "parent": null, "after": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der verschobene Eintrag ist null",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": null, "parent": null, "after": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der verschobene Eintrag ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": 1, "parent": null, "after": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Verschieben ohne Elternteil-Schlüssel",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "after": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Verschieben ohne Vorgänger-Schlüssel",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Elternteil beim Verschieben ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": ["a"], "after": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Vorgänger beim Verschieben ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": null, "after": 2},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Verschieben",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
+      "change": {"type": "move", "item": "e", "parent": null, "after": null, "text": "x"},
+      "rejected": "malformed"
     }
   ],
   "transform": [
@@ -551,6 +773,46 @@
       "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000002", "parent": "b", "after": null},
       "first": "a",
       "expected": {"a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000002", "parent": "b", "after": null}}
+    },
+    {
+      "name": "Verschieben an Text bleibt unverändert: Verschieben früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "c", "text": "Käse"}, {"id": "d", "text": "Wurst"}]},
+      "a": {"type": "move", "item": "a", "parent": "b", "after": null},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "move", "item": "a", "parent": "b", "after": null}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Verschieben an Text bleibt unverändert: Text früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "c", "text": "Käse"}, {"id": "d", "text": "Wurst"}]},
+      "a": {"type": "move", "item": "a", "parent": "b", "after": null},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "move", "item": "a", "parent": "b", "after": null}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Verschieben an Verschieben verschiedener Einträge bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "c", "text": "Käse"}, {"id": "d", "text": "Wurst"}]},
+      "a": {"type": "move", "item": "a", "parent": "b", "after": null},
+      "b": {"type": "move", "item": "d", "parent": "c", "after": null},
+      "first": "a",
+      "expected": {"a": {"type": "move", "item": "a", "parent": "b", "after": null}, "b": {"type": "move", "item": "d", "parent": "c", "after": null}}
+    },
+    {
+      "name": "Verschieben an Anlegen bleibt unverändert: Verschieben früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "c", "text": "Käse"}, {"id": "d", "text": "Wurst"}]},
+      "a": {"type": "move", "item": "a", "parent": "b", "after": null},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "d"},
+      "first": "a",
+      "expected": {"a": {"type": "move", "item": "a", "parent": "b", "after": null}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "d"}}
+    },
+    {
+      "name": "Verschieben an Anlegen bleibt unverändert: Anlegen früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "c", "text": "Käse"}, {"id": "d", "text": "Wurst"}]},
+      "a": {"type": "move", "item": "a", "parent": "b", "after": null},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "d"},
+      "first": "b",
+      "expected": {"a": {"type": "move", "item": "a", "parent": "b", "after": null}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "d"}}
     }
   ]
 }

@@ -256,6 +256,61 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "verschobene Einträge" do
+    test "stehen nach Beenden und Neustart am neuen Platz, samt allem darunter" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      second = seed_item(outline, %{text: "zwei", position: 1})
+      under = seed_item(outline, %{text: "darunter", parent_id: second.id, position: 0})
+      gone = seed_item(outline, %{text: "weg", position: 2, deleted_at: DateTime.utc_now()})
+      third = seed_item(outline, %{text: "drei", position: 3})
+      alice = connect(outline.id, @alice)
+      fresh = Ecto.UUID.generate()
+
+      changes = [
+        # Einrücken samt Unter-Eintrag, dann Tauschen vor einen gelöschten.
+        move(second.id, first.id, nil),
+        move(third.id, nil, first.id),
+        # Ein neuer Eintrag, unter den ein geschriebener wandert.
+        create(fresh, nil, nil),
+        move(under.id, fresh, nil)
+      ]
+
+      for {change, revision} <- Enum.with_index(changes) do
+        submit(alice, "k#{revision}", revision, change)
+        assert {:accepted, %{revision: _revision}} = next_event(alice)
+      end
+
+      assert %{
+               "items" => [
+                 %{"id" => ^fresh, "children" => [%{"id" => under_id}]},
+                 %{"id" => first_id, "children" => [%{"id" => second_id, "children" => []}]},
+                 %{"id" => third_id},
+                 %{"id" => gone_id, "deleted" => true}
+               ]
+             } = restart(outline, alice)
+
+      assert {first_id, second_id, under_id, third_id, gone_id} ==
+               {first.id, second.id, under.id, third.id, gone.id}
+
+      # Ausrücken nach dem Schreiben verschiebt schon geschriebene Plätze erneut.
+      bob = connect(outline.id, @bob)
+      submit(bob, "k-out", 0, move(second.id, nil, first.id))
+      assert {:accepted, %{revision: 1}} = next_event(bob)
+
+      assert %{
+               "items" => [
+                 %{"id" => ^fresh},
+                 %{"id" => ^first_id, "children" => []},
+                 %{"id" => ^second_id},
+                 %{"id" => ^third_id},
+                 %{"id" => ^gone_id}
+               ]
+             } = restart(outline, bob)
+    end
+  end
+
   describe "wenn das Schreiben fehlschlägt" do
     # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
     # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.

@@ -248,6 +248,58 @@ defmodule Listic.OutlineServerTest do
       assert hd(via_alice.children[nil]) == item.id
     end
 
+    test "verschieben zwei Verbindungen auf derselben Revision denselben Eintrag, gilt überall die später eingereihte Verschiebung" do
+      outline = Outlines.create_outline!()
+      [first] = Outlines.get_outline!(outline.id, load: [:items]).items
+      second = seed_item(outline, %{text: "zwei", position: 1})
+      third = seed_item(outline, %{text: "drei", position: 2})
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "a1", 0, move(third.id, first.id, nil))
+      submit(bob, "b1", 0, move(third.id, second.id, nil))
+
+      [{via_alice, later}, {via_bob, later}] =
+        for connection <- [alice, bob] do
+          Enum.reduce(1..2, {connection.joined.state, nil}, fn revision, {state, _later} ->
+            assert {:accepted, %{revision: ^revision, change: change}} = next_event(connection)
+            assert {:ok, state} = Sync.apply_change(state, change)
+            {state, change}
+          end)
+        end
+
+      assert via_alice == via_bob
+      assert via_alice == connect(outline.id, @carol).joined.state
+
+      # Welche zuerst eingereiht wird, legt der Listen-Prozess fest; der
+      # Eintrag steht unter dem Elternteil der später eingereihten.
+      [earlier_parent] = [first.id, second.id] -- [later["parent"]]
+      assert via_alice.children[later["parent"]] == [third.id]
+      assert via_alice.children[earlier_parent] == []
+    end
+
+    test "würde die zweite von zwei gleichzeitigen Verschiebungen einen Kreis schließen, wird sie dem Absender abgelehnt" do
+      outline = Outlines.create_outline!()
+      [first] = Outlines.get_outline!(outline.id, load: [:items]).items
+      second = seed_item(outline, %{text: "zwei", position: 1})
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      change = move(second.id, first.id, nil)
+      submit(alice, "a1", 0, change)
+      assert next_event(bob) == accepted(1, "a1", change, alice, @alice)
+
+      # Bob kennt Alices Verschiebung noch nicht und hängt den ersten unter den zweiten.
+      submit(bob, "b1", 0, move(first.id, second.id, nil))
+      assert next_event(bob) == {:rejected, %{id: "b1", reason: :cycle}}
+
+      state = connect(outline.id, @carol).joined.state
+      assert state.children[nil] == [first.id]
+      assert state.children[first.id] == [second.id]
+    end
+
     test "eine ungültige Änderung wird nur dem Absender abgelehnt, die Revision bleibt" do
       outline = Outlines.create_outline!()
       alice = connect(outline.id, @alice)

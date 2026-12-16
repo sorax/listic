@@ -16,15 +16,24 @@ defmodule Listic.OutlineServerPropertyTest do
     %Editor{id: "e-carol", name: "Carol", color: "#16a34a"}
   ]
 
-  # Eine Text-Änderung oder ein Anlegen als Zufallszahlen; `build_change/2`
-  # macht daraus eine Änderung, die auf dem Stand ihrer Revision gilt. `lag`
-  # sagt, wie viele Revisionen sie hinter der aktuellen formuliert ist. Ein
-  # Anlegen kommt hinter einen sichtbaren Eintrag (`:after`), als ersten
-  # unter ihn (`:first_child`) oder als ersten auf oberste Ebene (`:first`).
+  @observer %Editor{id: "e-dave", name: "Dave", color: "#9333ea"}
+
+  # Eine Text-Änderung, ein Anlegen oder ein Verschieben als Zufallszahlen;
+  # `build_change/2` macht daraus eine Änderung auf dem Stand ihrer Revision.
+  # `lag` sagt, wie viele Revisionen sie hinter der aktuellen formuliert ist.
+  # Text-Änderungen und Anlegen gelten auf diesem Stand. Ein Anlegen kommt
+  # hinter einen sichtbaren Eintrag (`:after`), als ersten unter ihn
+  # (`:first_child`) oder als ersten auf oberste Ebene (`:first`).
+  # Verschieben wählt Eintrag, Elternteil (`parent`) und Vorgänger (`after`)
+  # unter den sichtbaren Einträgen frei und kann deshalb einen Kreis schließen;
+  # mit `stray` kommt der Vorgänger auch von einem anderen Elternteil.
   defp edit do
     fixed_map(%{
-      kind: frequency([{3, constant(:text)}, {1, constant(:create)}]),
+      kind: frequency([{3, constant(:text)}, {1, constant(:create)}, {2, constant(:move)}]),
       place: member_of([:after, :first_child, :first]),
+      parent: non_negative_integer(),
+      after: non_negative_integer(),
+      stray: frequency([{4, constant(false)}, {1, constant(true)}]),
       lag: integer(0..6),
       target: non_negative_integer(),
       at: non_negative_integer(),
@@ -47,41 +56,49 @@ defmodule Listic.OutlineServerPropertyTest do
     })
   end
 
-  # Der Beobachter meldet keinen Cursor; so enthält sein Strom alles, was den
-  # Stand des Prozesses ändert, auch die Cursor aller anderen Verbindungen.
-  property "zufällige Text-Änderungen, Anlegen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
+  # Der Beobachter reicht nichts ein und meldet keinen Cursor; so enthält sein
+  # Strom alles, was den Stand des Prozesses ändert, auch die Cursor aller
+  # anderen Verbindungen.
+  property "zufällige Text-Änderungen, Anlegen, Verschieben und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items
       seed_item(outline, %{text: "unten", parent_id: first.id, position: 0})
       seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
 
+      observer = connect(outline.id, @observer)
       connections = Enum.map(@editors, &connect(outline.id, &1))
-      [observer | others] = connections
       initial = observer.joined.state
-      for _other <- others, do: assert({:joined, _connection} = next_event(observer))
+      for _connection <- connections, do: assert({:joined, _connection} = next_event(observer))
 
       states =
         Enum.reduce(rounds, %{0 => initial}, fn round, states ->
           revision = map_size(states) - 1
 
-          # In jeder Runde reicht jede beteiligte Verbindung eine Änderung ein
-          # und meldet danach wahlweise ihren Cursor, alle gleichzeitig; die
-          # Reihenfolge legt der Listen-Prozess fest.
-          reports =
+          # In jeder Runde reicht jede beteiligte Verbindung eine Änderung
+          # gegen eine Revision vom Rundenanfang oder davor ein, meldet danach
+          # wahlweise ihren Cursor und wartet auf die Antwort zu ihrer
+          # Einreichung, bevor die nächste einreicht. Die Reihenfolge legt
+          # also der Test fest; geübt wird das Nachziehen an veralteten
+          # Revisionen, nicht eine zufällige Ankunftsreihenfolge.
+          submissions =
             round
             |> Enum.zip(connections)
             |> Enum.with_index()
             |> Enum.map(fn {{edit, connection}, index} ->
               base = max(revision - edit.lag, 0)
               change = build_change(Map.fetch!(states, base), edit)
-              submit(connection, "#{revision}-#{index}", base, change)
-              report(connection, observer, edit.cursor, states, revision)
+              id = "#{revision}-#{index}"
+              submit(connection, id, base, change)
+              reported = report(connection, edit.cursor, states, revision)
+              {answer(connection, id), reported}
             end)
 
-          events = length(round) + Enum.count(reports, & &1)
+          events =
+            Enum.count(submissions, &match?({:accepted, _reported}, &1)) +
+              Enum.count(submissions, &match?({_answer, true}, &1))
 
-          Enum.reduce(1..events, states, fn _event, states ->
+          Enum.reduce(1..events//1, states, fn _event, states ->
             current = map_size(states) - 1
 
             states =
@@ -111,15 +128,30 @@ defmodule Listic.OutlineServerPropertyTest do
     end
   end
 
-  # Meldet den Cursor der Verbindung, außer beim Beobachter oder ohne
-  # Meldung. Gibt zurück, ob gemeldet wurde.
-  defp report(connection, observer, report, states, revision) do
-    if connection != observer and report do
-      base = max(revision - report.lag, 0)
-      report_cursor(connection, base, build_cursor(Map.fetch!(states, base), report))
-      true
-    else
-      false
+  # Meldet den Cursor der Verbindung, außer ohne Meldung. Gibt zurück, ob
+  # gemeldet wurde.
+  defp report(_connection, nil, _states, _revision), do: false
+
+  defp report(connection, report, states, revision) do
+    base = max(revision - report.lag, 0)
+    report_cursor(connection, base, build_cursor(Map.fetch!(states, base), report))
+    true
+  end
+
+  # Die Antwort des Listen-Prozesses auf die Einreichung `id` im Strom der
+  # Verbindung: angenommen oder abgelehnt. Abgelehnt wird nur ein
+  # Verschieben oder ein Anlegen, dessen Platz eine andere Verschiebung
+  # verändert hat.
+  defp answer(%{pid: pid}, id) do
+    receive do
+      {:stream, ^pid, {:accepted, %{id: ^id}}} ->
+        :accepted
+
+      {:stream, ^pid, {:rejected, %{id: ^id, reason: reason}}} ->
+        assert reason in [:cycle, :not_a_child]
+        :rejected
+    after
+      1_000 -> flunk("keine Antwort auf die Einreichung #{id}")
     end
   end
 
@@ -162,6 +194,19 @@ defmodule Listic.OutlineServerPropertyTest do
     end
   end
 
+  defp build_change(state, %{kind: :move} = edit) do
+    items = visible_items(state)
+    item = pick(items, edit.target)
+    parent = pick([nil | items], edit.parent)
+
+    candidates =
+      if edit.stray,
+        do: items,
+        else: state.children |> Map.get(parent, []) |> Enum.reject(&State.deleted?(state, &1))
+
+    move(item, parent, pick([nil | candidates], edit.after))
+  end
+
   defp build_change(state, edit) do
     targets = [:title | visible_items(state)]
     target = Enum.at(targets, rem(edit.target, length(targets)))
@@ -197,6 +242,8 @@ defmodule Listic.OutlineServerPropertyTest do
         if parent in seen, do: [parent | seen], else: ancestors(state, parent, [parent | seen])
     end
   end
+
+  defp pick(list, number), do: Enum.at(list, rem(number, length(list)))
 
   defp visible_items(state) do
     state.items |> Map.keys() |> Enum.reject(&State.deleted?(state, &1)) |> Enum.sort()
