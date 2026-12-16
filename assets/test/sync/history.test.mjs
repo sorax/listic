@@ -421,6 +421,37 @@ describe("Verlauf", () => {
     assert.deepEqual(texts(sync), ["Milch"])
     assert.equal(sync.undo(), false)
   })
+
+  test("lehnt der Server eine Eingabe ab, in die zwei Tipp-Schritte eingegangen sind, verschwinden beide", () => {
+    const {sync, clock} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    drain(sync)
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+    clock.advance(1001)
+    sync.edit("a", [{retain: 6}, {insert: "?"}], {target: "a", anchor: 7, head: 7})
+    sync.rejected({id: sync.nextSubmission().id})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false]])
+    assert.deepEqual(drain(sync), [{type: "check", item: "a", value: false}])
+    assert.equal(sync.undo(), false)
+  })
+
+  test("lehnt der Server ein Verschmelzen ab, zielt ein wiederholbarer Schritt danach wieder auf den unteren Eintrag", () => {
+    const [a, b] = [uuid(101), uuid(102)]
+    const {sync} = loaded([{id: a, text: "Milch"}, {id: b, text: "Brot"}])
+    sync.merge({item: b, target: a, position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit(a, [{retain: 9}, {insert: "!"}], {target: a, anchor: 10, head: 10})
+    sync.undo()
+
+    sync.rejected({id: merge.id})
+    assert.deepEqual(texts(sync), ["Milch", "Brot"])
+
+    sync.redo()
+    assert.deepEqual(texts(sync), ["Milch", "Brot!"])
+  })
 })
 
 describe("fremde Änderungen im Verlauf", () => {
