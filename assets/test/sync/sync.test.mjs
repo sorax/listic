@@ -199,6 +199,26 @@ describe("Zusammenfassen", () => {
     assert.deepEqual(texts(sync), ["abc"])
   })
 
+  test("eine ungültige Eingabe nach gültigem Tippen am selben Ziel nimmt das Tippen nicht in ihre Ablehnung mit", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 2}, {insert: "c"}])
+    sync.edit("a", [{retain: 3}, {insert: "\n"}])
+
+    assert.deepEqual(texts(sync), ["abc"])
+
+    const valid = sync.nextSubmission()
+    assert.deepEqual(valid.change, textChange("a", [{retain: 2}, {insert: "c"}]))
+    sync.accepted({revision: 1, id: valid.id, change: valid.change, sender: OWN})
+
+    const invalid = sync.nextSubmission()
+    assert.deepEqual(invalid.change, textChange("a", [{retain: 3}, {insert: "\n"}]))
+    sync.rejected({id: invalid.id, reason: "line_break"})
+
+    assert.deepEqual(texts(sync), ["abc"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
   test("Tippen an einem anderen Ziel beginnt eine neue Änderung", () => {
     const sync = loaded([{id: "a", text: ""}], {title: "Liste"})
 

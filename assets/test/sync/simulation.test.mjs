@@ -8,7 +8,8 @@
 // Weil der Server das letzte Wort hat, folgt das Ende fast von selbst. Die
 // Simulation prüft deshalb unterwegs zusätzlich, dass keine Eingabe verloren
 // geht oder springt: Die Annahme der eigenen Änderung lässt die Anzeige
-// unverändert, und abgelehnt wird nur, was auf keinem Stand gilt.
+// unverändert, und abgelehnt wird nur, was auf keinem Stand gilt, und nur
+// diese eine Eingabe, ohne gültiges Tippen daneben.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
@@ -130,7 +131,7 @@ class Client {
     if (!submission) return false
 
     assert.equal(this.pending, null, "eine zweite Änderung ging hinaus, bevor die erste beantwortet war")
-    this.pending = submission.id
+    this.pending = submission
     this.outbox.push(submission)
     return true
   }
@@ -147,8 +148,9 @@ class Client {
     if (!message) return
 
     if (message.type === "rejected") {
-      assert.equal(message.id, this.pending)
+      assert.equal(message.id, this.pending.id)
       assert.equal(message.reason, "line_break", "abgelehnt wurde eine Eingabe, die gelten müsste")
+      assert.deepEqual(insertedTexts(this.pending.change), ["\n"], "die Ablehnung nahm gültiges Tippen mit")
       this.pending = null
       this.sync.rejected(message)
       return
@@ -159,13 +161,17 @@ class Client {
       return
     }
 
-    assert.equal(message.id, this.pending)
+    assert.equal(message.id, this.pending.id)
     this.pending = null
 
     const before = this.sync.view()
     this.sync.accepted(message)
     assert.deepEqual(this.sync.view(), before, "die Annahme der eigenen Änderung veränderte die Anzeige")
   }
+}
+
+function insertedTexts(change) {
+  return change.edits.flatMap(({delta}) => delta.filter((op) => "insert" in op).map((op) => op.insert))
 }
 
 function codePointBoundaries(text) {
