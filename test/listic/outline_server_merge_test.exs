@@ -165,6 +165,33 @@ defmodule Listic.OutlineServerMergeTest do
     assert restored.items[gone].text == "weg"
   end
 
+  test "ein Teilen mit der ID eines eben verschmolzenen Eintrags, den dieser Listen-Prozess angelegt hat, gilt und bringt den Eintrag zurück",
+       %{outline: outline, upper: upper, lower: lower, alice: alice, bob: bob} do
+    submit(alice, "a1", 3, merge_item(lower, upper, 5))
+    assert {:accepted, %{revision: 4}} = next_event(alice)
+
+    submit(alice, "a2", 4, split_item(upper, 5, lower))
+    assert {:accepted, %{revision: 5}} = next_event(alice)
+    assert {:accepted, %{revision: 4}} = next_event(bob)
+    assert {:accepted, %{revision: 5}} = next_event(bob)
+
+    state = observe(outline, bob)
+    assert state.items[upper].text == "Milch"
+    assert state.items[lower].text == " und Brot"
+    assert state.children[nil] == [upper, lower]
+  end
+
+  test "die ID eines verschmolzenen Eintrags bleibt für andere Listen vergeben",
+       %{upper: upper, lower: lower, alice: alice} do
+    submit(alice, "a1", 3, merge_item(lower, upper, 5))
+    assert {:accepted, %{revision: 4}} = next_event(alice)
+
+    other = Outlines.create_outline!()
+    carol = connect(other.id, @carol)
+    submit(carol, "c1", 0, create(lower, nil, nil))
+    assert next_event(carol) == {:rejected, %{id: "c1", reason: :id_taken}}
+  end
+
   # Der Stand, den eine neue Verbindung beim Beitreten bekommt. Sie verlässt
   # die Liste gleich wieder; `connection` erfährt beides.
   defp observe(outline, connection) do
