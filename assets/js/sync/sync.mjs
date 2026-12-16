@@ -33,7 +33,16 @@ import {
   transformCursor,
   wellFormed,
 } from "./core.mjs"
-import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
+import {
+  TITLE,
+  firstVisible,
+  fromWire,
+  isDeleted,
+  itemAbove,
+  selfAndAncestors,
+  textOf,
+  toWire,
+} from "./state.mjs"
 import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 
 // Gründe, aus denen ein wartendes Verschmelzen in der Anzeige trotzdem gilt
@@ -329,8 +338,6 @@ export class Sync {
       this.#refresh()
     } else {
       const {foreign: after, detour} = this.#passThroughQueue(change)
-      passThroughSteps([after, ...detour], this.#undoable)
-      passThroughSteps([after, ...detour], this.#redoable)
 
       if (this.#cursor) {
         this.#cursor = transformCursor(this.#cursor, after, before)
@@ -340,6 +347,7 @@ export class Sync {
 
       const cursor = this.#cursor
       this.#refresh()
+      this.#passThroughHistory([after, ...detour], before)
       if (
         cursor !== null &&
         transformCursor(cursor, after, this.#display) === null &&
@@ -510,6 +518,50 @@ export class Sync {
     if (counter.length > 0) to.push({changes: counter, owners: counter.map(() => null)})
     this.#cursorUnreported = true
     return true
+  }
+
+  // Führt eine fremde Änderung samt Umweg (`changes`), formuliert auf dem
+  // bisher angezeigten Stand `before`, getrennt durch die rückgängig
+  // machbaren und die wiederholbaren Schritte, jeweils vom jüngsten zum
+  // ältesten. Ein Schritt, der die fremde Änderung überschreiben würde
+  // (`overwrites`), entfällt danach (`#drop`).
+  #passThroughHistory(changes, before) {
+    this.#undoable = this.#drop(this.#undoable, passThroughSteps(changes, this.#undoable, {state: before}))
+    this.#redoable = this.#drop(this.#redoable, passThroughSteps(changes, this.#redoable, {state: before}))
+    if (this.#typing && !this.#undoable.includes(this.#typing.step)) this.#typing = null
+  }
+
+  // Nimmt die Schritte `dropped` aus dem Stapel `steps`, der auf dem
+  // angezeigten Stand beginnt, und gibt die übrigen zurück. Die ursprüngliche
+  // Änderung eines entfallenen Schritts bleibt bestehen; die älteren Schritte
+  // sind aber so formuliert, als wäre sie zurückgenommen. Sie werden deshalb
+  // an der Umkehrung der entfallenen Umkehrung nachgezogen, als wäre der
+  // Schritt rückgängig gemacht und gleich wiederholt worden.
+  #drop(steps, dropped) {
+    if (dropped.size === 0) return steps
+
+    const youngestFirst = steps.toReversed()
+    let state = this.#display
+
+    for (const [index, step] of youngestFirst.entries()) {
+      if (!dropped.has(step)) {
+        state = step.changes.reduce(applyLoosely, state)
+        continue
+      }
+
+      const redo = []
+      for (const change of step.changes) {
+        const inverse = inverseOf(change, state, this.#newItemId)
+        if (inverse === null) continue
+        redo.unshift(...inverse)
+        state = applyLoosely(state, change)
+      }
+
+      passThroughSteps(redo, youngestFirst.slice(index + 1).toReversed())
+      state = redo.reduce(applyLoosely, state)
+    }
+
+    return steps.filter((step) => !dropped.has(step))
   }
 
   // Reiht eine neue eigene Änderung, die kein Tippen ist, als eigene
@@ -716,7 +768,7 @@ export class Sync {
     if (!this.#undoable.some(owned)) return
 
     if (inverse !== null) {
-      passThroughSteps([inverse], this.#undoable, owner)
+      passThroughSteps([inverse], this.#undoable, {until: owner})
       passThroughSteps([inverse], this.#redoable)
     }
 
@@ -865,12 +917,22 @@ function samePlace(one, other) {
 // Sie gehen vom jüngsten Schritt zum ältesten und innerhalb eines Schritts in
 // der Reihenfolge des Einreichens, mit `until` nur bis vor die erste
 // Änderung, die zu dieser Kennung gehört.
-function passThroughSteps(changes, steps, until = undefined) {
+//
+// Ist `state` der Stand, auf dem der jüngste Schritt vor dem Nachziehen
+// formuliert ist, gibt es die Schritte zurück, die die erste der Änderungen
+// überschreiben würden (`overwrites`); sonst keine.
+function passThroughSteps(changes, steps, {until, state} = {}) {
+  const overwriting = new Set()
   let current = changes
 
   for (const step of steps.toReversed()) {
     for (const [index, change] of step.changes.entries()) {
-      if (until !== undefined && step.owners[index] === until) return
+      if (until !== undefined && step.owners[index] === until) return overwriting
+
+      if (state !== undefined) {
+        if (overwrites(change, current[0], state)) overwriting.add(step)
+        state = applyLoosely(state, change)
+      }
 
       let after = change
       current = current.map((other) => {
@@ -881,6 +943,61 @@ function passThroughSteps(changes, steps, until = undefined) {
       step.changes[index] = after
     }
   }
+
+  return overwriting
+}
+
+// Ob die eigene Änderung `own` aus einem Schritt die fremde Änderung
+// `foreign` überschreiben würde; beide sind auf dem Stand `state`
+// formuliert:
+//
+// - Löschen, wenn die fremde den Eintrag oder einen darunter ändert, dorthin
+//   verschiebt oder dort anlegt.
+// - Verschieben, wenn die fremde denselben Eintrag verschiebt.
+// - Abhaken, wenn die fremde denselben Eintrag umhakt.
+// - Verschmelzen, wenn die fremde den Eintrag, der dabei verschwindet,
+//   umhakt oder verschiebt. Fremder Text darin bleibt beim Verschmelzen
+//   erhalten.
+function overwrites(own, foreign, state) {
+  switch (own.type) {
+    case "delete":
+      return touchesBranch(foreign, own.item, state)
+    case "move":
+      return foreign.type === "move" && foreign.item === own.item
+    case "check":
+      return foreign.type === "check" && foreign.item === own.item
+    case "merge":
+      return (foreign.type === "move" || foreign.type === "check") && foreign.item === own.item
+    default:
+      return false
+  }
+}
+
+// Ob eine Änderung den Eintrag `item` oder einen Eintrag darunter im Stand
+// `state` ändert, einen Eintrag dorthin verschiebt oder dort anlegt. Text
+// ohne Wirkung zählt nicht.
+function touchesBranch(change, item, state) {
+  const inBranch = (id) =>
+    id !== null && id !== TITLE && state.items.has(id) && selfAndAncestors(state, id).includes(item)
+
+  switch (change.type) {
+    case "text":
+      return change.edits.some(({target, delta}) => inBranch(target) && delta.some((op) => !("retain" in op)))
+    case "create":
+      return inBranch(change.parent)
+    case "move":
+      return inBranch(change.item) || inBranch(change.parent)
+    case "merge":
+      return inBranch(change.item) || inBranch(change.target)
+    default:
+      return inBranch(change.item)
+  }
+}
+
+// Wendet eine Änderung an, wenn sie gilt; sonst bleibt der Stand.
+function applyLoosely(state, change) {
+  const result = applyChange(state, change)
+  return result.ok ? result.state : state
 }
 
 // Der Cursor an der Stelle, an der eine Text-Änderung in ihrem letzten Ziel

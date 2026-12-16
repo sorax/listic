@@ -586,3 +586,142 @@ describe("eigener Cursor bei Rückgängig und Wiederholen", () => {
     assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
   })
 })
+
+describe("ein Schritt entfällt, der eine fremde Änderung überschreiben würde", () => {
+  test("Löschen als Umkehrung entfällt, wenn ein anderer im Eintrag getippt hat; das nächste Rückgängig nimmt den Schritt davor", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    const item = sync.create({parent: null, after: "a"})
+    drain(sync)
+
+    foreign(sync, 3, textChange(item, [{insert: "Brot"}]))
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(tree(sync), [["a", "Milch", false], [item, "Brot", false]])
+    assert.deepEqual(drain(sync), [{type: "check", item: "a", value: false}])
+    assert.equal(sync.undo(), false)
+  })
+
+  test("Löschen als Umkehrung entfällt, wenn ein anderer einen Eintrag darunter umgehakt, dorthin verschoben oder dort angelegt hat", () => {
+    const changes = [
+      (item) => ({type: "check", item: uuid(150), value: true}),
+      (item) => ({type: "move", item: "a", parent: item, after: null}),
+      (item) => ({type: "create", item: uuid(200), parent: item, after: null}),
+    ]
+
+    for (const change of changes) {
+      const {sync} = loaded([{id: "a", text: "Milch"}])
+      const item = sync.create({parent: null, after: "a"})
+      drain(sync)
+      foreign(sync, 2, {type: "create", item: uuid(150), parent: item, after: null})
+
+      foreign(sync, 3, change(item))
+
+      assert.equal(sync.undo(), false)
+      assert.equal(ids(sync).includes(item), true)
+    }
+  })
+
+  test("Löschen als Umkehrung bleibt, wenn ein anderer einen Eintrag außerhalb geändert hat", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    const item = sync.create({parent: null, after: "a"})
+    drain(sync)
+
+    foreign(sync, 2, textChange("a", [{insert: "Frische "}]))
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(tree(sync), [["a", "Frische Milch", false]])
+    assert.deepEqual(drain(sync), [{type: "delete", item, replacement: uuid(2)}])
+  })
+
+  test("Verschieben als Umkehrung entfällt, wenn ein anderer denselben Eintrag verschoben hat", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: "b", text: "Brot"},
+      {id: "c", text: "Käse"},
+    ])
+    sync.move({item: "b", parent: "a", after: null})
+    drain(sync)
+
+    foreign(sync, 2, {type: "move", item: "b", parent: "c", after: null})
+
+    assert.equal(sync.undo(), false)
+    assert.deepEqual(tree(sync), [["a", "Milch", false], ["c", "Käse", false, [["b", "Brot", false]]]])
+  })
+
+  test("Abhaken als Umkehrung entfällt, wenn ein anderer denselben Eintrag umgehakt hat, auch zurück auf denselben Wert", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    drain(sync)
+
+    foreign(sync, 2, {type: "check", item: "a", value: false})
+    foreign(sync, 3, {type: "check", item: "a", value: true})
+
+    assert.equal(sync.undo(), false)
+    assert.deepEqual(tree(sync), [["a", "Milch", true]])
+  })
+
+  test("Verschmelzen als Umkehrung bleibt bei fremdem Text im verschwindenden Eintrag, der Text bleibt im verschmolzenen erhalten", () => {
+    const {sync} = loaded([{id: "a", text: "Milch und Brot"}])
+    const item = sync.split({item: "a", position: 5})
+    drain(sync)
+
+    foreign(sync, 2, textChange(item, [{retain: 9}, {insert: "!"}]))
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(tree(sync), [["a", "Milch und Brot!", false]])
+    assert.deepEqual(drain(sync), [{type: "merge", item, target: "a", position: 5}])
+  })
+
+  test("Verschmelzen als Umkehrung entfällt, wenn ein anderer den verschwindenden Eintrag umgehakt oder verschoben hat", () => {
+    const changes = [
+      (item) => ({type: "check", item, value: true}),
+      (item) => ({type: "move", item, parent: null, after: null}),
+    ]
+
+    for (const change of changes) {
+      const {sync} = loaded([{id: "a", text: "Milch und Brot"}])
+      const item = sync.split({item: "a", position: 5})
+      drain(sync)
+
+      foreign(sync, 2, change(item))
+
+      assert.equal(sync.undo(), false)
+      assert.deepEqual(texts(sync).toSorted(), [" und Brot", "Milch"])
+    }
+  })
+
+  test("nach einem entfallenen Schritt gilt der Schritt davor auf dem Stand, in dem die Änderung des entfallenen weiter besteht", () => {
+    const {sync} = loaded([{id: "a", text: ""}])
+    sync.edit("a", [{insert: "Milch und Brot"}], {target: "a", anchor: 14, head: 14})
+    const item = sync.split({item: "a", position: 5})
+    drain(sync)
+
+    foreign(sync, 3, {type: "check", item, value: true})
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(tree(sync), [["a", "", false], [item, "", true]])
+    assert.deepEqual(drain(sync), [
+      {
+        type: "text",
+        edits: [
+          {target: "a", delta: [{delete: 5}]},
+          {target: item, delta: [{delete: 9}]},
+        ],
+      },
+    ])
+    assert.equal(sync.undo(), false)
+  })
+
+  test("die Regeln gelten auch für wiederholbare Schritte", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    sync.undo()
+    drain(sync)
+
+    foreign(sync, 3, {type: "check", item: "a", value: true})
+
+    assert.equal(sync.redo(), false)
+    assert.deepEqual(tree(sync), [["a", "Milch", true]])
+  })
+})
