@@ -7,9 +7,10 @@
 // Mit der LiveView spricht er über drei Ereignisse: `join` tritt bei und
 // bekommt den vollen Stand als Antwort, `submit` reicht die nächste
 // Änderung ein, und `stream` bringt den Strom des Listen-Prozesses in
-// seiner Reihenfolge.
+// seiner Reihenfolge. Diese drei führt `Connection` (`connection.mjs`).
 
 import {Sync} from "../sync/sync.mjs"
+import {Connection} from "./connection.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
@@ -20,8 +21,14 @@ const BLOCKED_INPUT = /^(insertParagraph|insertLineBreak|format)/
 export const Outline = {
   mounted() {
     this.sync = new Sync()
-    this.joined = false
-    this.buffered = []
+    this.connection = new Connection({
+      sync: this.sync,
+      push: (event, payload, onReply) => this.pushEvent(event, payload, onReply),
+      loaded: () => {
+        this.render()
+        this.submit()
+      },
+    })
     // Die Elemente nach Ziel und der Text, der zuletzt übereinstimmend im
     // Element und in der Anzeige stand.
     this.elements = new Map()
@@ -32,77 +39,35 @@ export const Outline = {
 
     this.handleEvent("stream", (event) => this.receive(event))
     this.listen()
-    this.join()
+    this.connection.join()
   },
 
   // Nach einem Verbindungsabbruch ist die LiveView ein neuer Prozess; der
   // Hook tritt erneut bei und übernimmt den vollen Stand.
   reconnected() {
-    this.join()
+    this.connection.join()
   },
 
   disconnected() {
-    this.joined = false
+    this.connection.disconnected()
   },
 
   destroyed() {
     document.removeEventListener("selectionchange", this.onSelectionChange)
   },
 
-  join() {
-    this.joined = false
-    this.buffered = []
-
-    this.pushEvent("join", {}, (reply) => {
-      this.sync.load(reply)
-      this.joined = true
-
-      // Was vor der Antwort aus dem Strom kam, folgt auf den Stand der
-      // Antwort.
-      const buffered = this.buffered
-      this.buffered = []
-      for (const event of buffered) this.apply(event)
-
-      this.render()
-      this.submit()
-    })
-  },
-
   receive(event) {
-    if (!this.joined) {
-      this.buffered.push(event)
-      return
-    }
+    if (!this.connection.joined) return
 
     this.readSelection()
-    this.apply(event)
+    if (!this.connection.receive(event)) return
+
     this.render()
     this.submit()
   },
 
-  apply(event) {
-    switch (event.type) {
-      case "accepted":
-        try {
-          this.sync.accepted(event)
-        } catch (error) {
-          // Der Stand weicht vom Server ab: neu beitreten.
-          console.error(error)
-          this.join()
-        }
-        break
-
-      case "rejected":
-        this.sync.rejected(event)
-        break
-    }
-  },
-
   submit() {
-    if (!this.joined) return
-
-    const submission = this.sync.nextSubmission()
-    if (submission) this.pushEvent("submit", submission)
+    this.connection.submit()
   },
 
   listen() {
@@ -138,7 +103,7 @@ export const Outline = {
     })
 
     this.onSelectionChange = () => {
-      if (this.joined) this.readSelection()
+      if (this.connection.joined) this.readSelection()
     }
 
     document.addEventListener("selectionchange", this.onSelectionChange)
@@ -161,7 +126,7 @@ export const Outline = {
   // Liest den Text eines Elements nach einer Eingabe und reicht die
   // Änderung an das Sync-Modul.
   read(target) {
-    if (!this.joined || target === null) return
+    if (!this.connection.joined || target === null) return
 
     const element = this.elements.get(target)
     const raw = element.textContent
