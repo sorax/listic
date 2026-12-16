@@ -22,23 +22,23 @@ msgstr "Aktionen"
 msgid "Attempting to reconnect"
 msgstr "Verbindung wird wiederhergestellt"
 
-#: lib/listic_web/live/outline_live/index.ex:34
+#: lib/listic_web/live/outline_live/index.html.heex:8
 #, elixir-autogen, elixir-format
 msgid "Creating …"
 msgstr "Wird angelegt …"
 
-#: lib/listic_web/live/outline_live/index.ex:14
-#: lib/listic_web/live/outline_live/index.ex:29
+#: lib/listic_web/live/outline_live/index.ex:15
+#: lib/listic_web/live/outline_live/index.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Lists"
 msgstr "Listen"
 
-#: lib/listic_web/live/outline_live/index.ex:38
+#: lib/listic_web/live/outline_live/index.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "New list"
 msgstr "Neue Liste"
 
-#: lib/listic_web/live/outline_live/index.ex:48
+#: lib/listic_web/live/outline_live/index.html.heex:22
 #, elixir-autogen, elixir-format
 msgid "No lists yet."
 msgstr "Noch keine Listen."
@@ -48,8 +48,8 @@ msgstr "Noch keine Listen."
 msgid "Something went wrong!"
 msgstr "Etwas ist schiefgelaufen!"
 
-#: lib/listic_web/live/outline_live/show.ex:291
-#: lib/listic_web/live/outline_live/title.ex:10
+#: lib/listic_web/components/outline_components.ex:11
+#: lib/listic_web/live/outline_live/show.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Untitled"
 msgstr "Ohne Titel"
@@ -60,17 +60,17 @@ msgid "We can't find the internet"
 msgstr "Keine Verbindung zum Internet"
 
 #: lib/listic_web/components/core_components.ex:84
-#: lib/listic_web/live/outline_live/show.ex:325
+#: lib/listic_web/live/outline_live/show.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "close"
 msgstr "Schließen"
 
-#: lib/listic_web/live/outline_live/show.ex:259
+#: lib/listic_web/live/outline_live/show.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Back to overview"
 msgstr "Zur Übersicht"
 
-#: lib/listic_web/live/outline_live/show.ex:72
+#: lib/listic_web/live/outline_live/show.ex:73
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
 msgstr "Diese Liste gibt es nicht."
@@ -90,22 +90,22 @@ msgstr "Der Name darf nicht leer sein."
 msgid "Your name"
 msgstr "Dein Name"
 
-#: lib/listic_web/live/outline_live/show.ex:265
+#: lib/listic_web/live/outline_live/show.html.heex:19
 #, elixir-autogen, elixir-format
 msgid "Editors of this list"
 msgstr "Bearbeiter dieser Liste"
 
-#: lib/listic_web/live/outline_live/show.ex:309
+#: lib/listic_web/live/outline_live/show.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted an empty item"
 msgstr "%{name} hat einen leeren Eintrag gelöscht"
 
-#: lib/listic_web/live/outline_live/show.ex:311
+#: lib/listic_web/live/outline_live/show.html.heex:65
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted “%{text}”"
 msgstr "%{name} hat „%{text}“ gelöscht"
 
-#: lib/listic_web/live/outline_live/show.ex:320
+#: lib/listic_web/live/outline_live/show.html.heex:74
 #, elixir-autogen, elixir-format
 msgid "Restore"
 msgstr "Wiederherstellen"

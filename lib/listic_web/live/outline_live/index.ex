@@ -4,8 +4,9 @@ defmodule ListicWeb.OutlineLive.Index do
   """
   use ListicWeb, :live_view
 
+  import ListicWeb.OutlineComponents
+
   alias Listic.Outlines
-  alias ListicWeb.OutlineLive.Title
 
   @impl true
   def mount(_params, _session, socket) do

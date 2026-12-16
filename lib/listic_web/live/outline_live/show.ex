@@ -48,10 +48,11 @@ defmodule ListicWeb.OutlineLive.Show do
   """
   use ListicWeb, :live_view
 
+  import ListicWeb.OutlineComponents
+
   alias Listic.Outlines
   alias Listic.OutlineServer
   alias Listic.Sync.State
-  alias ListicWeb.OutlineLive.Title
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -59,7 +60,7 @@ defmodule ListicWeb.OutlineLive.Show do
       {:ok, outline} ->
         {:ok,
          socket
-         |> assign(:page_title, Title.display(outline))
+         |> assign(:page_title, title_text(outline))
          |> assign(:outline, outline)
          |> assign(:connections, %{})
          |> stream(:editors, [])

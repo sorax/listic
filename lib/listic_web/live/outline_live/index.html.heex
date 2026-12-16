@@ -24,12 +24,9 @@
     <li :for={{dom_id, outline} <- @streams.outlines} id={dom_id}>
       <.link
         navigate={~p"/listen/#{outline.id}"}
-        class={[
-          "block px-4 py-3 transition hover:bg-zinc-50 dark:hover:bg-zinc-800",
-          outline.title == "" && "italic text-zinc-500"
-        ]}
+        class="block px-4 py-3 transition hover:bg-zinc-50 dark:hover:bg-zinc-800"
       >
-        {Title.display(outline)}
+        <.outline_title outline={outline} />
       </.link>
     </li>
   </ul>
