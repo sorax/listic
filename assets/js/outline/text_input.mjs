@@ -4,6 +4,8 @@
 
 import Delta from "quill-delta"
 
+import {transformDeltas} from "../sync/text.mjs"
+
 // Hält einen Text auf einer Zeile: Zeilenumbrüche werden zu Leerzeichen.
 // Alles andere, was der Sync-Kern nicht annimmt, etwa NUL-Zeichen, lehnt
 // der Server ab, und die Anzeige springt sichtbar zurück.
@@ -28,8 +30,8 @@ export function inputDelta({shown, input, view, caret}) {
   const own = textDelta(shown, input, caret)
   if (own === null || shown === view) return own
 
-  const foreign = new Delta().insert(shown).diff(new Delta().insert(view))
-  return foreign.transform(new Delta(own), true).ops
+  const foreign = new Delta().insert(shown).diff(new Delta().insert(view)).ops
+  return transformDeltas(foreign, own)[1]
 }
 
 function textDelta(before, after, caret) {
