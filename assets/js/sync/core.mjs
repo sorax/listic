@@ -307,12 +307,34 @@ function applyRestore(state, {item}) {
 // Verschmelzen versetzt Cursor im verschwundenen Eintrag um die Stelle in das
 // Ziel. Der Titel (`"title"`) ist kein Eintrag und deshalb kein Ziel.
 function applyMerge(state, change) {
-  const {item, target, position} = change
+  const {item, target} = change
   const error = checkItem(state, item) || checkItem(state, target)
   if (error) return {ok: false, error}
 
   if (visibleChildren(state, item)) return {ok: false, error: "has_children"}
   if (itemAbove(state, item) !== target) return {ok: false, error: "not_above"}
+
+  return mergeAt(state, change)
+}
+
+// Wendet ein richtig aufgebautes Verschmelzen auch an, wenn der Eintrag
+// inzwischen gelöscht ist, Unter-Einträge hat oder nicht mehr direkt unter
+// dem Ziel steht, aus demselben Grund wie `applyTextToDeleted`: Eingaben
+// hinter dem Verschmelzen, etwa Tippen hinter der Nahtstelle, sind auf dem
+// verschmolzenen Stand formuliert. Die Unter-Einträge hängen danach unter
+// dem Ziel. Abgelehnt wird nur, wenn es einen der Einträge nicht gibt, das
+// Ziel unter dem Eintrag hängt oder die Stelle nicht zur Länge des Ziels
+// passt.
+export function applyMergeAnyway(state, change) {
+  const {item, target} = change
+  if (!state.items.has(item) || !state.items.has(target)) return {ok: false, error: "unknown_item"}
+  if (selfAndAncestors(state, target).includes(item)) return {ok: false, error: "cycle"}
+
+  return mergeAt(state, change)
+}
+
+function mergeAt(state, change) {
+  const {item, target, position} = change
   if (state.items.get(target).text.length !== position) return {ok: false, error: "length_mismatch"}
 
   const merged = mergeItem(state, item, target)

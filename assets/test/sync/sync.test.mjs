@@ -417,6 +417,121 @@ describe("Teilen", () => {
   })
 })
 
+function mergeChange(item, target, position) {
+  return {type: "merge", item, target, position}
+}
+
+describe("Verschmelzen", () => {
+  test("ein eigenes Verschmelzen erscheint sofort und geht hinaus; der eigene Cursor steht an der Nahtstelle", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}, {id: "c", text: "Käse"}], {revision: 4})
+    sync.select({target: "b", anchor: 0, head: 0})
+
+    sync.merge({item: "b", target: "a", position: 5})
+
+    assert.deepEqual(ids(sync.view().items), ["a", "c"])
+    assert.deepEqual(texts(sync), ["Milch und Brot", "Käse"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
+    assert.deepEqual(sync.nextSubmission(), {id: "own-1", process: PROCESS, revision: 4, change: mergeChange("b", "a", 5)})
+  })
+
+  test("ein fehlerhaft aufgebautes Verschmelzen wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+
+    assert.throws(() => sync.merge({item: "b", target: "a", position: -1}), TypeError)
+
+    assert.deepEqual(texts(sync), ["Milch", "Brot"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("Teilen und gleich danach Verschmelzen zeigt den ursprünglichen Eintrag wieder, und beide gehen nacheinander hinaus", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}])
+    sync.select({target: "a", anchor: 5, head: 5})
+
+    const item = sync.split({item: "a", position: 5})
+    sync.merge({item, target: "a", position: 5})
+
+    assert.deepEqual(ids(sync.view().items), ["a"])
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
+
+    const split = sync.nextSubmission()
+    assert.deepEqual(split.change, splitChange("a", 5, item))
+    sync.accepted({revision: 1, id: split.id, change: split.change, sender: OWN})
+    assert.deepEqual(sync.nextSubmission().change, mergeChange(item, "a", 5))
+  })
+
+  test("ein fremdes Verschmelzen versetzt den eigenen Cursor im verschwundenen Eintrag um die Stelle in das Ziel", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.select({target: "b", anchor: 5, head: 9})
+
+    sync.accepted({revision: 1, id: "other-1", change: mergeChange("b", "a", 5), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 10, head: 14})
+  })
+
+  test("verschmilzt ein anderer den Eintrag, während eigenes Tippen darin wartet, steht es im Ziel an der richtigen Stelle, und der Cursor wandert mit", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.edit("b", [{retain: 5}, {insert: "dunkles "}], {target: "b", anchor: 13, head: 13})
+    const submission = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "other-1", change: mergeChange("b", "a", 5), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 18, head: 18})
+
+    const rebased = textChange("a", [{retain: 10}, {insert: "dunkles "}])
+    sync.accepted({revision: 2, id: submission.id, change: rebased, sender: OWN})
+    assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("ein abgelehntes Verschmelzen springt zurück, und Tippen hinter der Nahtstelle zielt wieder auf den unteren Eintrag", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    // Ein anderer legt dazwischen an; das Verschmelzen gilt nicht mehr.
+    sync.accepted({revision: 1, id: "other-1", change: {type: "create", item: uuid(99), parent: null, after: "a"}, sender: OTHER})
+    sync.rejected({id: merge.id, reason: "not_above"})
+
+    assert.deepEqual(texts(sync), ["Milch", "", " und dunkles Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 5}, {insert: "dunkles "}]))
+  })
+
+  test("bekommt der untere Eintrag einen Unter-Eintrag, während das eigene Verschmelzen wartet, bleibt die Anzeige bis zur Ablehnung verschmolzen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    const child = {type: "create", item: uuid(99), parent: "b", after: null}
+    sync.accepted({revision: 1, id: "other-1", change: child, sender: OTHER})
+
+    assert.deepEqual(visibleTexts(sync), ["Milch und dunkles Brot", ""])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 18, head: 18})
+
+    sync.rejected({id: merge.id, reason: "has_children"})
+
+    assert.deepEqual(visibleTexts(sync), ["Milch", " und dunkles Brot", ""])
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 5}, {insert: "dunkles "}]))
+  })
+
+  test("verschmilzt ein anderer denselben Eintrag zuerst, bleibt eigenes Tippen hinter der Nahtstelle nach der Ablehnung im Ziel", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    sync.accepted({revision: 1, id: "other-1", change: mergeChange("b", "a", 5), sender: OTHER})
+    sync.rejected({id: merge.id, reason: "unknown_item"})
+
+    assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 10}, {insert: "dunkles "}]))
+  })
+})
+
 function moveChange(item, parent, after) {
   return {type: "move", item, parent, after}
 }
