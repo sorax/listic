@@ -16,7 +16,14 @@
 // er mit einem erneuten Beitritt einen vollen Stand und übergibt ihn an
 // `load`.
 
-import {applyChange, applyTextToDeleted, transform, transformCursor, wellFormed} from "./core.mjs"
+import {
+  applyChange,
+  applySplitToDeleted,
+  applyTextToDeleted,
+  transform,
+  transformCursor,
+  wellFormed,
+} from "./core.mjs"
 import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
 import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 
@@ -125,6 +132,26 @@ export class Sync {
 
     this.#refresh()
     return item
+  }
+
+  // Teilt den Eintrag `item` an der Stelle `position`, gemessen am
+  // angezeigten Stand: Der Text ab der Stelle wird zu einem neuen Eintrag,
+  // dem ersten Unter-Eintrag, wenn der geteilte welche hat, sonst seinem
+  // nächsten Geschwister. Der eigene Cursor steht danach am Anfang des neuen
+  // Eintrags. Gibt die ID des neuen Eintrags zurück. Wirft einen `TypeError`,
+  // wenn die Änderung fehlerhaft aufgebaut ist. Wie bei `edit` entscheidet
+  // allein der Server, ob das Teilen gilt.
+  split({item, position}) {
+    const newItem = this.#newItemId()
+    const change = {type: "split", item, position, new_item: newItem}
+    if (!wellFormed(change)) throw new TypeError("Teilen ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#cursor = {target: newItem, anchor: 0, head: 0}
+    this.#cursorUnreported = true
+
+    this.#refresh()
+    return newItem
   }
 
   // Verschiebt den Eintrag `item` samt allem darunter unter `parent` (`null`
@@ -451,14 +478,17 @@ export class Sync {
   }
 
   // Tippen an einem Eintrag, den jemand inzwischen gelöscht hat, ändert in
-  // der Anzeige dessen verborgenen Text. So bleibt jede wartende Änderung auf
-  // dem Stand formuliert, den die Anzeige vor ihr zeigt, auch wenn der
-  // Eintrag danach wiederhergestellt oder das Tippen abgelehnt wird.
+  // der Anzeige dessen verborgenen Text, und Teilen teilt ihn verborgen. So
+  // bleibt jede wartende Änderung auf dem Stand formuliert, den die Anzeige
+  // vor ihr zeigt, auch wenn der Eintrag danach wiederhergestellt oder das
+  // Tippen abgelehnt wird.
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
       let result = applyChange(state, entry.change)
       if (!result.ok && result.error === "deleted_item" && entry.change.type === "text") {
         result = applyTextToDeleted(state, entry.change)
+      } else if (!result.ok && result.error === "deleted_item" && entry.change.type === "split") {
+        result = applySplitToDeleted(state, entry.change)
       }
 
       entry.applies = result.ok

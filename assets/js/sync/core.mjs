@@ -188,6 +188,18 @@ export function applyTextToDeleted(state, change) {
   return applyText(state, change, (current, target) => (textOf(current, target) === undefined ? "unknown_item" : null))
 }
 
+// Wendet ein richtig aufgebautes Teilen auch an einem gelöschten Eintrag an,
+// aus demselben Grund wie `applyTextToDeleted`: Eingaben hinter dem Teilen,
+// etwa Tippen im neuen Eintrag, sind auf dem geteilten Stand formuliert. Der
+// neue Eintrag wird dabei der erste Unter-Eintrag des geteilten und ist so
+// mit ihm verborgen; wo er wirklich hinkommt, entscheidet das Anwenden, sobald
+// der Eintrag wieder sichtbar ist. Abgelehnt wird wie beim Teilen, nur nicht,
+// weil der Eintrag gelöscht ist.
+export function applySplitToDeleted(state, change) {
+  if (!state.items.has(change.item)) return {ok: false, error: "unknown_item"}
+  return splitAt(state, change, [change.item, null])
+}
+
 function applyText(state, change, check) {
   let current = state
 
@@ -270,14 +282,22 @@ function applyRestore(state, {item}) {
 
 // Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
 function applySplit(state, change) {
-  const {item, position, new_item: newItem} = change
-  const error = checkItem(state, item) || (state.items.has(newItem) ? "id_taken" : null)
+  const {item} = change
+  const error = checkItem(state, item)
   if (error) return {ok: false, error}
+
+  return splitAt(state, change, visibleChildren(state, item) ? [item, null] : [state.items.get(item).parent, item])
+}
+
+// Teilt den Eintrag, den es geben muss, und setzt den neuen unter `parent`
+// direkt hinter `after`.
+function splitAt(state, change, [parent, after]) {
+  const {item, position, new_item: newItem} = change
+  if (state.items.has(newItem)) return {ok: false, error: "id_taken"}
 
   const result = splitText(state.items.get(item).text, position)
   if (!result.ok) return result
 
-  const [parent, after] = visibleChildren(state, item) ? [item, null] : [state.items.get(item).parent, item]
   const split = putText(putText(insertItem(state, newItem, parent, after), item, result.front), newItem, result.back)
 
   const cursors = {}

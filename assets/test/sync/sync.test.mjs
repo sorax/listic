@@ -253,6 +253,140 @@ describe("Anlegen", () => {
   })
 })
 
+function splitChange(item, position, newItem) {
+  return {type: "split", item, position, new_item: newItem}
+}
+
+describe("Teilen", () => {
+  test("ein eigenes Teilen erscheint sofort und geht mit der neuen ID hinaus; der eigene Cursor steht am Anfang des neuen Eintrags", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}, {id: "b", text: "Käse"}], {revision: 4})
+    sync.select({target: "a", anchor: 5, head: 5})
+
+    const item = sync.split({item: "a", position: 5})
+
+    assert.equal(item, uuid(1))
+    assert.deepEqual(ids(sync.view().items), ["a", uuid(1), "b"])
+    assert.deepEqual(texts(sync), ["Milch", " und Brot", "Käse"])
+    assert.deepEqual(sync.cursor(), {target: uuid(1), anchor: 0, head: 0})
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 4,
+      change: splitChange("a", 5, uuid(1)),
+    })
+  })
+
+  test("ein fehlerhaft aufgebautes Teilen wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    assert.throws(() => sync.split({item: "a", position: -1}), TypeError)
+
+    assert.deepEqual(texts(sync), ["Milch"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("ein eigenes Teilen wartet, danach wird im neuen Eintrag getippt, und ein fremdes Teilen desselben Eintrags trifft ein", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}])
+    sync.select({target: "a", anchor: 9, head: 9})
+
+    const own = sync.split({item: "a", position: 9})
+    const submission = sync.nextSubmission()
+    sync.edit(own, [{retain: 1}, {insert: "dunkles "}], {target: own, anchor: 9, head: 9})
+
+    // Der andere teilt davor; seine Änderung ist früher eingereiht.
+    const foreign = uuid(99)
+    sync.accepted({revision: 1, id: "other-1", change: splitChange("a", 5, foreign), sender: OTHER})
+
+    assert.deepEqual(ids(sync.view().items), ["a", foreign, own])
+    assert.deepEqual(texts(sync), ["Milch", " und", " dunkles Brot"])
+    assert.deepEqual(sync.cursor(), {target: own, anchor: 9, head: 9})
+
+    // Der Server zieht das eigene Teilen ebenso nach; die Anzeige bleibt.
+    sync.accepted({revision: 2, id: submission.id, change: splitChange(foreign, 4, own), sender: OWN})
+    assert.deepEqual(texts(sync), ["Milch", " und", " dunkles Brot"])
+
+    const typing = sync.nextSubmission()
+    assert.deepEqual(typing.change, textChange(own, [{retain: 1}, {insert: "dunkles "}]))
+    sync.accepted({revision: 3, id: typing.id, change: typing.change, sender: OWN})
+
+    assert.deepEqual(texts(sync), ["Milch", " und", " dunkles Brot"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("teilt ein anderer davor, während eigenes Tippen im hinteren Teil wartet, zielt es auf den neuen Eintrag, und der Cursor wandert mit", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}])
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+    const submission = sync.nextSubmission()
+    const foreign = uuid(99)
+
+    sync.accepted({revision: 1, id: "other-1", change: splitChange("a", 5, foreign), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch", " und dunkles Brot"])
+    assert.deepEqual(sync.cursor(), {target: foreign, anchor: 13, head: 13})
+
+    const rebased = {
+      type: "text",
+      edits: [
+        {target: "a", delta: []},
+        {target: foreign, delta: [{retain: 5}, {insert: "dunkles "}]},
+      ],
+    }
+
+    sync.accepted({revision: 2, id: submission.id, change: rebased, sender: OWN})
+    assert.deepEqual(texts(sync), ["Milch", " und dunkles Brot"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("ein fremdes Teilen versetzt den eigenen Cursor hinter der Stelle in den neuen Eintrag; eine Auswahl über die Stelle fällt auf ihr Ende zusammen", () => {
+    const behind = loaded([{id: "a", text: "Milch und Brot"}])
+    behind.select({target: "a", anchor: 8, head: 8})
+    const across = loaded([{id: "a", text: "Milch und Brot"}])
+    across.select({target: "a", anchor: 2, head: 8})
+    const at = loaded([{id: "a", text: "Milch und Brot"}])
+    at.select({target: "a", anchor: 5, head: 5})
+
+    for (const sync of [behind, across, at]) {
+      sync.accepted({revision: 1, id: "other-1", change: splitChange("a", 5, uuid(99)), sender: OTHER})
+    }
+
+    assert.deepEqual(behind.cursor(), {target: uuid(99), anchor: 3, head: 3})
+    assert.deepEqual(across.cursor(), {target: uuid(99), anchor: 3, head: 3})
+    assert.deepEqual(at.cursor(), {target: "a", anchor: 5, head: 5})
+  })
+
+  test("löscht jemand den Eintrag, während sein Teilen wartet, und stellt ihn wieder her, bleibt Tippen im neuen Eintrag erhalten, auch wenn älteres Tippen davor abgelehnt wird", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}, {id: "b", text: "Käse"}])
+    sync.edit("a", [{retain: 10}, {insert: "frisches "}], {target: "a", anchor: 19, head: 19})
+    const typing = sync.nextSubmission()
+    const item = sync.split({item: "a", position: 5})
+    sync.edit(item, [{retain: 18}, {insert: "!"}], {target: item, anchor: 19, head: 19})
+    assert.deepEqual(texts(sync), ["Milch", " und frisches Brot!", "Käse"])
+
+    sync.accepted({revision: 1, id: "other-1", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.rejected({id: typing.id, reason: "deleted_item"})
+    sync.accepted({revision: 2, id: "other-2", change: {type: "restore", item: "a"}, sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch", " und Brot!", "Käse"])
+
+    const split = sync.nextSubmission()
+    assert.deepEqual(split.change, splitChange("a", 5, item))
+    sync.accepted({revision: 3, id: split.id, change: split.change, sender: OWN})
+    assert.deepEqual(sync.nextSubmission().change, textChange(item, [{retain: 9}, {insert: "!"}]))
+  })
+
+  test("ein abgelehntes Teilen springt zurück, und Tippen im neuen Eintrag verschwindet aus der Anzeige", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}])
+    const item = sync.split({item: "a", position: 5})
+    const submission = sync.nextSubmission()
+    sync.edit(item, [{insert: "!"}], {target: item, anchor: 1, head: 1})
+
+    sync.rejected({id: submission.id, reason: "deleted_item"})
+
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+    assert.equal(sync.cursor(), null)
+  })
+})
+
 function moveChange(item, parent, after) {
   return {type: "move", item, parent, after}
 }
