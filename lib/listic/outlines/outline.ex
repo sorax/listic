@@ -28,7 +28,8 @@ defmodule Listic.Outlines.Outline do
     update :save do
       description """
       Schreibt den Stand eines Listen-Prozesses in einer Transaktion: Titel,
-      Zeitpunkt der letzten Änderung, die neuen und die geänderten Einträge.
+      Zeitpunkt der letzten Änderung, die neuen und die geänderten Einträge,
+      und entfernt die durch Verschmelzen verschwundenen.
       """
 
       accept [:title, :changed_at]
@@ -46,6 +47,12 @@ defmodule Listic.Outlines.Outline do
 
       argument :items, {:array, :map} do
         description "Die geänderten Einträge, je mit `id` und den neuen Werten."
+        allow_nil? false
+        default []
+      end
+
+      argument :removed_items, {:array, :uuid} do
+        description "Die IDs der Einträge, die durch Verschmelzen verschwunden sind."
         allow_nil? false
         default []
       end

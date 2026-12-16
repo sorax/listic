@@ -132,6 +132,27 @@ export function deleteAction(view, cursor, kind) {
   return deletable && entries.length > 1 ? {item: item.id} : null
 }
 
+// Was Backspace am Anfang eines Eintrags mit Text tut, als
+// `{item, target, position}` für `Sync#merge`, oder `null`, wenn es nichts
+// tut: Es verschmilzt den Eintrag mit dem sichtbaren Eintrag direkt darüber;
+// `position` ist dessen Textlänge in UTF-16-Einheiten. Hat der Eintrag
+// sichtbare Unter-Einträge oder gibt es keinen Eintrag darüber, geschieht
+// nichts; ebenso an einer anderen Cursorstelle, mit einer Auswahl und im
+// Titel. Einen leeren Eintrag löscht Backspace (`deleteAction`).
+export function mergeAction(view, cursor) {
+  if (!cursor || cursor.target === TITLE || cursor.anchor !== 0 || cursor.head !== 0) return null
+
+  const entries = visibleEntries(view)
+  const index = entries.findIndex(({item}) => item.id === cursor.target)
+  if (index < 1) return null
+
+  const {item} = entries[index]
+  if (item.text === "" || item.children.some(visible)) return null
+
+  const above = entries[index - 1].item
+  return {item: item.id, target: above.id, position: above.text.length}
+}
+
 // Das Ziel, in das ↑ (`direction` -1) oder ↓ (1) wechselt: der sichtbare
 // Eintrag darüber oder darunter, vom ersten Eintrag aus der Titel und vom
 // Titel aus der erste Eintrag. `null`, wenn es dort keines gibt.

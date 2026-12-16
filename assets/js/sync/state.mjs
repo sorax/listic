@@ -148,6 +148,27 @@ export function moveItem(state, id, parent, after) {
   return {...state, items, children}
 }
 
+// Verschmilzt den Eintrag `id` mit dem Eintrag `target`; beide muss es geben.
+// Der Text von `id` kommt hinter den von `target`, die Unter-Einträge von
+// `id` hängen in ihrer Reihenfolge als letzte unter `target`, und `id`
+// verschwindet aus dem Stand. Cursor bleiben, wie sie sind.
+export function mergeItem(state, id, target) {
+  const {parent, text} = state.items.get(id)
+  const moved = state.children.get(id) ?? []
+
+  const items = new Map(state.items)
+  items.delete(id)
+  for (const child of moved) items.set(child, {...items.get(child), parent: target})
+  items.set(target, {...items.get(target), text: items.get(target).text + text})
+
+  const children = new Map(state.children)
+  children.delete(id)
+  children.set(parent, children.get(parent).filter((sibling) => sibling !== id))
+  if (moved.length > 0) children.set(target, [...(children.get(target) ?? []), ...moved])
+
+  return {...state, items, children}
+}
+
 // Der Eintrag `id` und alle Einträge über ihm, vom Eintrag aufwärts; für
 // `null`, die oberste Ebene, keiner. Der Eintrag muss existieren.
 export function selfAndAncestors(state, id) {

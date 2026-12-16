@@ -417,6 +417,202 @@ describe("Teilen", () => {
   })
 })
 
+function mergeChange(item, target, position) {
+  return {type: "merge", item, target, position}
+}
+
+describe("Verschmelzen", () => {
+  test("ein eigenes Verschmelzen erscheint sofort und geht hinaus; der eigene Cursor steht an der Nahtstelle", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}, {id: "c", text: "Käse"}], {revision: 4})
+    sync.select({target: "b", anchor: 0, head: 0})
+
+    sync.merge({item: "b", target: "a", position: 5})
+
+    assert.deepEqual(ids(sync.view().items), ["a", "c"])
+    assert.deepEqual(texts(sync), ["Milch und Brot", "Käse"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
+    assert.deepEqual(sync.nextSubmission(), {id: "own-1", process: PROCESS, revision: 4, change: mergeChange("b", "a", 5)})
+  })
+
+  test("ein fehlerhaft aufgebautes Verschmelzen wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+
+    assert.throws(() => sync.merge({item: "b", target: "a", position: -1}), TypeError)
+
+    assert.deepEqual(texts(sync), ["Milch", "Brot"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("Teilen und gleich danach Verschmelzen zeigt den ursprünglichen Eintrag wieder, und beide gehen nacheinander hinaus", () => {
+    const sync = loaded([{id: "a", text: "Milch und Brot"}])
+    sync.select({target: "a", anchor: 5, head: 5})
+
+    const item = sync.split({item: "a", position: 5})
+    sync.merge({item, target: "a", position: 5})
+
+    assert.deepEqual(ids(sync.view().items), ["a"])
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
+
+    const split = sync.nextSubmission()
+    assert.deepEqual(split.change, splitChange("a", 5, item))
+    sync.accepted({revision: 1, id: split.id, change: split.change, sender: OWN})
+    assert.deepEqual(sync.nextSubmission().change, mergeChange(item, "a", 5))
+  })
+
+  test("ein fremdes Verschmelzen versetzt den eigenen Cursor im verschwundenen Eintrag um die Stelle in das Ziel", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.select({target: "b", anchor: 5, head: 9})
+
+    sync.accepted({revision: 1, id: "other-1", change: mergeChange("b", "a", 5), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 10, head: 14})
+  })
+
+  test("verschmilzt ein anderer den Eintrag, während eigenes Tippen darin wartet, steht es im Ziel an der richtigen Stelle, und der Cursor wandert mit", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.edit("b", [{retain: 5}, {insert: "dunkles "}], {target: "b", anchor: 13, head: 13})
+    const submission = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "other-1", change: mergeChange("b", "a", 5), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 18, head: 18})
+
+    const rebased = textChange("a", [{retain: 10}, {insert: "dunkles "}])
+    sync.accepted({revision: 2, id: submission.id, change: rebased, sender: OWN})
+    assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("ein abgelehntes Verschmelzen springt zurück, und Tippen hinter der Nahtstelle zielt wieder auf den unteren Eintrag", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    // Ein anderer legt dazwischen an; das Verschmelzen gilt nicht mehr.
+    sync.accepted({revision: 1, id: "other-1", change: {type: "create", item: uuid(99), parent: null, after: "a"}, sender: OTHER})
+    sync.rejected({id: merge.id, reason: "not_above"})
+
+    assert.deepEqual(texts(sync), ["Milch", "", " und dunkles Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 5}, {insert: "dunkles "}]))
+  })
+
+  test("bekommt der untere Eintrag einen Unter-Eintrag, während das eigene Verschmelzen wartet, bleibt die Anzeige bis zur Ablehnung verschmolzen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    const child = {type: "create", item: uuid(99), parent: "b", after: null}
+    sync.accepted({revision: 1, id: "other-1", change: child, sender: OTHER})
+
+    assert.deepEqual(visibleTexts(sync), ["Milch und dunkles Brot", ""])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 18, head: 18})
+
+    sync.rejected({id: merge.id, reason: "has_children"})
+
+    assert.deepEqual(visibleTexts(sync), ["Milch", " und dunkles Brot", ""])
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 5}, {insert: "dunkles "}]))
+  })
+
+  test("verschmilzt ein anderer denselben Eintrag zuerst, bleibt eigenes Tippen hinter der Nahtstelle nach der Ablehnung im Ziel", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    sync.accepted({revision: 1, id: "other-1", change: mergeChange("b", "a", 5), sender: OTHER})
+    sync.rejected({id: merge.id, reason: "unknown_item"})
+
+    assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 10}, {insert: "dunkles "}]))
+  })
+
+  test("verschmilzt ein anderer denselben Eintrag in ein anderes Ziel, landet eigenes Tippen hinter der Nahtstelle im fremden Ziel, und der Cursor wandert mit", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    // Ein anderer legt Z zwischen A und B an und verschmilzt B in Z.
+    const z = uuid(99)
+    sync.accepted({revision: 1, id: "other-1", change: {type: "create", item: z, parent: null, after: "a"}, sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: mergeChange("b", z, 0), sender: OTHER})
+
+    assert.deepEqual(sync.cursor(), {target: z, anchor: 13, head: 13})
+
+    sync.rejected({id: merge.id, reason: "unknown_item"})
+
+    assert.deepEqual(visibleTexts(sync), ["Milch", " und dunkles Brot"])
+    assert.deepEqual(sync.cursor(), {target: z, anchor: 13, head: 13})
+    assert.deepEqual(sync.nextSubmission().change, textChange(z, [{retain: 5}, {insert: "dunkles "}]))
+  })
+
+  test("gilt das eigene Verschmelzen nach einer fremden Löschung des Ziels nicht mehr, wird Tippen hinter der Nahtstelle trotzdem mit ihm nachgezogen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    sync.accepted({revision: 1, id: "other-1", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: textChange("b", [{insert: "X"}]), sender: OTHER})
+    sync.rejected({id: merge.id, reason: "deleted_item"})
+
+    assert.deepEqual(visibleTexts(sync), ["X und dunkles Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 6}, {insert: "dunkles "}]))
+  })
+
+  // Tippen vor und hinter der Nahtstelle, danach weiteres Tippen dahinter;
+  // Abhaken dazwischen hält beide als eigene Änderungen.
+  function mergeAndType(sync) {
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{insert: "Y"}, {retain: 10}, {insert: "!"}], {target: "a", anchor: 12, head: 12})
+    sync.check({item: "a", value: true})
+    sync.edit("a", [{retain: 16}, {insert: "?"}], {target: "a", anchor: 17, head: 17})
+    return merge
+  }
+
+  test("wird das Ziel gelöscht, nimmt die Ablehnung des Verschmelzens auch Tippen heraus, das danach nicht mehr gilt, und späteres Tippen landet im unteren Eintrag", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    const merge = mergeAndType(sync)
+
+    sync.accepted({revision: 1, id: "other-1", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.rejected({id: merge.id, reason: "deleted_item"})
+
+    assert.deepEqual(visibleTexts(sync), [" und !Brot?"])
+  })
+
+  test("verschmilzt ein anderer den Eintrag in ein anderes Ziel, nachdem das eigene gelöscht wurde, landet auch späteres Tippen im fremden Ziel", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    const merge = mergeAndType(sync)
+
+    const z = uuid(99)
+    sync.accepted({revision: 1, id: "other-1", change: {type: "create", item: z, parent: null, after: "a"}, sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.accepted({revision: 3, id: "other-3", change: mergeChange("b", z, 0), sender: OTHER})
+    sync.rejected({id: merge.id, reason: "unknown_item"})
+
+    assert.deepEqual(visibleTexts(sync), [" und !Brot?"])
+  })
+
+  test("ein Verschmelzen, das schon beim Einreihen nicht galt, nimmt seine Ablehnung nicht aus späterem Tippen heraus", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    // Die Stelle passt nicht zum Text des Ziels.
+    sync.merge({item: "b", target: "a", position: 3})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+
+    sync.rejected({id: merge.id, reason: "length_mismatch"})
+
+    assert.deepEqual(texts(sync), ["Milch!", "Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 5}, {insert: "!"}]))
+  })
+})
+
 function moveChange(item, parent, after) {
   return {type: "move", item, parent, after}
 }
@@ -1222,6 +1418,24 @@ describe("Lösch-Hinweis", () => {
     sync.accepted(deletedBy(BY_ALICE, "a"))
 
     assert.deepEqual(sync.notices(), [{item: "a", name: "Alice", text: "Brot"}])
+  })
+
+  test("zeigt die Anzeige den gelöschten Eintrag dank eines wartenden eigenen Wiederherstellens weiter, bleibt der Cursor stehen, und es entsteht kein Hinweis, auch wenn er erst jetzt darunter steht", () => {
+    const sync = joined()
+    // B unter A heraus hinter A verschieben, dann A löschen und wiederherstellen.
+    sync.move({item: "b", parent: null, after: "a"})
+    sync.delete({item: "a"})
+    sync.restore({item: "a"})
+    sync.select({target: "b", anchor: 2, head: 2})
+    sync.nextSubmission()
+
+    // Mit A gelöscht scheitert das Verschieben, und B bleibt unter A.
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "a", "b", "c"])
+    assert.equal(sync.view().items[1].children[0].id, "b")
+    assert.deepEqual(sync.cursor(), {target: "b", anchor: 2, head: 2})
+    assert.deepEqual(sync.notices(), [])
   })
 
   test("steht der eigene Cursor in einem Eintrag darunter, nennt der Hinweis den gelöschten Eintrag", () => {

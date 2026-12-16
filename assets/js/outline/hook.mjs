@@ -19,14 +19,17 @@
 // Eintrag zeichnet er durchgestrichen, nur ihn selbst, nicht seine
 // Unter-Einträge. Backspace in einem leeren Eintrag und
 // Strg/Cmd+Shift+Backspace löschen, wie `keys.mjs` es sagt; wohin der Cursor
-// danach rückt, bestimmt das Sync-Modul.
+// danach rückt, bestimmt das Sync-Modul. Backspace am Anfang eines Eintrags
+// mit Text verschmilzt ihn mit dem Eintrag darüber, wie `keys.mjs` es sagt;
+// der Cursor steht danach an der Nahtstelle.
 //
 // Ändert sich die Struktur, lässt er die Elemente bestehender Einträge
 // stehen und fügt nur hinzu, entfernt oder versetzt, was sich geändert hat.
 // So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
 // Zeicheneingabe in den übrigen Einträgen erhalten. Versetzt er den Eintrag
 // mit dem Fokus, setzt er Fokus und eigenen Cursor danach wieder hinein.
-// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht hat, oder
+// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht oder
+// verschmolzen hat, oder
 // versetzt ein fremdes Teilen den eigenen Cursor in den neuen Eintrag,
 // bekommt das Ziel des eigenen Cursors den Fokus, damit Weitertippen dort
 // landet.
@@ -45,7 +48,7 @@
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
-import {checkAction, deleteAction, enterAction, moveAction, neighborTarget} from "./keys.mjs"
+import {checkAction, deleteAction, enterAction, mergeAction, moveAction, neighborTarget} from "./keys.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
@@ -277,16 +280,39 @@ export const Outline = {
     this.submit()
   },
 
-  // Backspace: löscht einen leeren Eintrag, wie `deleteAction` es sagt. In
-  // einem leeren Eintrag gibt es nichts anderes zu löschen; dort tut der
-  // Browser nie etwas, auch wenn nichts gelöscht wird. Sonst löscht er Text.
+  // Backspace: löscht einen leeren Eintrag, wie `deleteAction` es sagt, und
+  // verschmilzt am Anfang eines Eintrags mit Text, wie `mergeAction` es
+  // sagt. In einem leeren Eintrag und am Textanfang gibt es keinen Text zu
+  // löschen; dort tut der Browser nie etwas, auch wenn nichts gelöscht oder
+  // verschmolzen wird. Sonst löscht er Text.
   backspace(event) {
     const target = targetOf(event.target)
     if (!this.connection.joined || target === null || target === TITLE) return
-    if (this.elements.get(target).textContent !== "") return
+
+    if (this.elements.get(target).textContent === "") {
+      event.preventDefault()
+      this.remove("backspace")
+      return
+    }
+
+    this.readSelection()
+    const cursor = this.sync.cursor()
+    if (cursor?.target !== target || cursor.anchor !== 0 || cursor.head !== 0) return
 
     event.preventDefault()
-    this.remove("backspace")
+    this.merge()
+  },
+
+  // Backspace am Textanfang: verschmilzt den Eintrag mit dem darüber, wie
+  // `mergeAction` es sagt, und setzt Fokus und Cursor an die Nahtstelle.
+  merge() {
+    const action = mergeAction(this.sync.view(), this.sync.cursor())
+    if (!action) return
+
+    this.sync.merge(action)
+    this.render()
+    this.focusCursor()
+    this.submit()
   },
 
   // Backspace und Strg/Cmd+Shift+Backspace: löscht den Eintrag, wie
@@ -510,8 +536,9 @@ export const Outline = {
       const cursor = this.sync.cursor()
       if (cursor?.target === focused) placeCursor(element, cursor)
     } else if (focused !== null && !element) {
-      // Der Eintrag mit dem Fokus ist gelöscht; der eigene Cursor steht schon
-      // im Eintrag darüber oder im ersten.
+      // Der Eintrag mit dem Fokus ist gelöscht oder verschmolzen; der eigene
+      // Cursor steht schon im Eintrag darüber, im ersten oder an der
+      // Nahtstelle im Ziel.
       this.focusCursor()
     }
   },

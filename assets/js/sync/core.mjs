@@ -48,16 +48,27 @@
 //
 //     {"type": "split", "item": "a", "position": 5, "new_item": "<neue ID>"}
 //
+// und „Verschmelzen“, das den Text des Eintrags `item` an den des Ziels
+// `target` anhängt; der Eintrag verschwindet endgültig. Gelöschte Einträge
+// unter ihm hängen danach als letzte unter dem Ziel. Die Stelle `position`
+// ist die Länge des Ziel-Texts davor. Das gilt nur, wenn der Eintrag keine
+// sichtbaren Unter-Einträge hat und das Ziel der sichtbare Eintrag direkt
+// über ihm ist; der Titel ist kein Ziel:
+//
+//     {"type": "merge", "item": "b", "target": "a", "position": 5}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
-// `not_a_child`, `cycle`, `not_deleted`.
+// `not_a_child`, `cycle`, `not_deleted`, `has_children`, `not_above`.
 
 import {
   TITLE,
   anyVisible,
   insertItem,
   isDeleted,
+  itemAbove,
+  mergeItem,
   moveItem,
   putChecked,
   putDeleted,
@@ -69,6 +80,7 @@ import {
 import {
   applyDelta,
   isPlainObject,
+  joinDeltas,
   splitDelta,
   splitText,
   transformDeltas,
@@ -86,6 +98,7 @@ export function wellFormed(change) {
   if (change.type === "delete") return wellFormedDelete(change)
   if (change.type === "restore") return wellFormedRestore(change)
   if (change.type === "split") return wellFormedSplit(change)
+  if (change.type === "merge") return wellFormedMerge(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -140,6 +153,16 @@ function wellFormedSplit(change) {
   )
 }
 
+function wellFormedMerge(change) {
+  return (
+    Object.keys(change).length === 4 &&
+    typeof change.item === "string" &&
+    typeof change.target === "string" &&
+    Number.isSafeInteger(change.position) &&
+    change.position >= 0
+  )
+}
+
 // Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
 function wellFormedPlacement(change) {
   const optionalId = (id) => id === null || typeof id === "string"
@@ -174,6 +197,7 @@ export function applyChange(state, change) {
   if (change.type === "delete") return applyDelete(state, change)
   if (change.type === "restore") return applyRestore(state, change)
   if (change.type === "split") return applySplit(state, change)
+  if (change.type === "merge") return applyMerge(state, change)
 
   return applyText(state, change, checkTarget)
 }
@@ -280,6 +304,53 @@ function applyRestore(state, {item}) {
   return {ok: true, state: putDeleted(state, item, false)}
 }
 
+// Verschmelzen versetzt Cursor im verschwundenen Eintrag um die Stelle in das
+// Ziel. Der Titel (`"title"`) ist kein Eintrag und deshalb kein Ziel.
+function applyMerge(state, change) {
+  const {item, target} = change
+  const error = checkItem(state, item) || checkItem(state, target)
+  if (error) return {ok: false, error}
+
+  if (visibleChildren(state, item)) return {ok: false, error: "has_children"}
+  if (itemAbove(state, item) !== target) return {ok: false, error: "not_above"}
+
+  return mergeAt(state, change)
+}
+
+// Wendet ein richtig aufgebautes Verschmelzen auch an, wenn der Eintrag
+// inzwischen gelöscht ist, Unter-Einträge hat oder nicht mehr direkt unter
+// dem Ziel steht, aus demselben Grund wie `applyTextToDeleted`: Eingaben
+// hinter dem Verschmelzen, etwa Tippen hinter der Nahtstelle, sind auf dem
+// verschmolzenen Stand formuliert. Die Unter-Einträge hängen danach unter
+// dem Ziel. Abgelehnt wird nur, wenn es einen der Einträge nicht gibt, das
+// Ziel unter dem Eintrag hängt oder die Stelle nicht zur Länge des Ziels
+// passt.
+export function applyMergeAnyway(state, change) {
+  const {item, target} = change
+  if (!state.items.has(item) || !state.items.has(target)) return {ok: false, error: "unknown_item"}
+  if (selfAndAncestors(state, target).includes(item)) return {ok: false, error: "cycle"}
+
+  return mergeAt(state, change)
+}
+
+function mergeAt(state, change) {
+  const {item, target, position} = change
+  if (state.items.get(target).text.length !== position) return {ok: false, error: "length_mismatch"}
+
+  const merged = mergeItem(state, item, target)
+  const cursors = {}
+  for (const [connection, cursor] of Object.entries(merged.cursors)) {
+    cursors[connection] = mergeCursor(cursor, change)
+  }
+
+  return {ok: true, state: {...merged, cursors}}
+}
+
+function mergeCursor(cursor, {item, target, position}) {
+  if (cursor.target !== item) return cursor
+  return {target, anchor: cursor.anchor + position, head: cursor.head + position}
+}
+
 // Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
 function applySplit(state, change) {
   const {item} = change
@@ -356,13 +427,15 @@ function checkItem(state, id) {
 
 // Rechnet eine Auswahl an einer richtig aufgebauten Änderung um; `state`
 // ist der Stand, auf den die Änderung angewendet wird. Teilen versetzt
-// Positionen hinter der Stelle in den neuen Eintrag. Löschen leert eine
+// Positionen hinter der Stelle in den neuen Eintrag, Verschmelzen Positionen
+// im verschwundenen Eintrag um die Stelle in das Ziel. Löschen leert eine
 // Auswahl im gelöschten Zweig (`null`). Eine Auswahl ohne Paar an ihrem Ziel
 // bleibt, wie sie ist; Anlegen, Verschieben, Abhaken und Wiederherstellen
 // lassen sie unverändert.
 export function transformCursor(cursor, change, state) {
   if (change.type === "delete") return inBranch(state, cursor, change.item) ? null : cursor
   if (change.type === "split") return splitCursor(cursor, change)
+  if (change.type === "merge") return mergeCursor(cursor, change)
   if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
@@ -399,12 +472,33 @@ function transformCursors(state, target, delta) {
 // um dessen Stelle; bei gleicher Stelle gilt das für das früher eingereihte.
 // Das andere bleibt unverändert.
 //
+// Text an B und Verschmelzen von B in A: Die Text-Änderung zielt auf A,
+// versetzt um die Stelle; die Stelle wird an Text an A wie ein Cursor
+// umgerechnet, unabhängig davon, welche früher eingereiht ist. Teilen von B
+// an Verschmelzen von B in A: Das Teilen zielt auf A, versetzt um die Stelle
+// des Verschmelzens. Verschmelzen von B in A an Teilen von A: Das
+// Verschmelzen zielt auf den neuen Eintrag, seine Stelle sinkt um die Stelle
+// des Teilens. Verschmelzen von B in A an Verschmelzen von A in Z: Das
+// Verschmelzen zielt auf Z, versetzt um die Stelle des anderen.
+//
 // Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
 // Anwenden auf dem aktuellen Stand. Jedes übrige Paar bleibt unverändert.
 // Haken zwei denselben Eintrag um, gilt so der Wert der später eingereihten.
 export function transform(earlier, later) {
   if (earlier.type === "text" && later.type === "split") return [splitEdits(earlier, later), shiftSplit(later, earlier)]
   if (earlier.type === "split" && later.type === "text") return [shiftSplit(earlier, later), splitEdits(later, earlier)]
+
+  if (earlier.type === "text" && later.type === "merge") return [mergeEdits(earlier, later), shiftMerge(later, earlier)]
+  if (earlier.type === "merge" && later.type === "text") return [shiftMerge(earlier, later), mergeEdits(later, earlier)]
+  if (earlier.type === "split" && later.type === "merge") {
+    return [splitAtMerge(earlier, later), mergeAtSplit(later, earlier)]
+  }
+  if (earlier.type === "merge" && later.type === "split") {
+    return [mergeAtSplit(earlier, later), splitAtMerge(later, earlier)]
+  }
+  if (earlier.type === "merge" && later.type === "merge") {
+    return [mergeAtMerge(earlier, later), mergeAtMerge(later, earlier)]
+  }
 
   if (earlier.type === "split" && later.type === "split") {
     if (earlier.item !== later.item) return [earlier, later]
@@ -457,6 +551,47 @@ function shiftSplit(split, text) {
 // Stelle davor teilt.
 function splitBehind(split, other) {
   return {...split, item: other.new_item, position: split.position - other.position}
+}
+
+// Das Paar am verschmolzenen Eintrag zielt auf das Ziel, versetzt um die
+// Stelle. Trägt die Text-Änderung schon ein Paar für das Ziel, werden beide zu
+// einem Delta an dessen Platz: das für das Ziel, aufgefüllt bis zur Stelle,
+// dahinter das für den verschmolzenen Eintrag.
+function mergeEdits(text, {item, target, position}) {
+  const back = text.edits.find((edit) => edit.target === item)
+  if (!back) return text
+
+  const joined = text.edits.some((edit) => edit.target === target)
+  const edits = text.edits.flatMap((edit) => {
+    if (edit.target === target) return [{target, delta: joinDeltas(edit.delta, position, back.delta)}]
+    if (edit.target === item) return joined ? [] : [{target, delta: joinDeltas([], position, back.delta)}]
+    return [edit]
+  })
+
+  return {...text, edits}
+}
+
+function shiftMerge(merge, text) {
+  const edit = text.edits.find(({target}) => target === merge.target)
+  return edit ? {...merge, position: transformPosition(merge.position, edit.delta)} : merge
+}
+
+function splitAtMerge(split, merge) {
+  if (split.item !== merge.item) return split
+  return {...split, item: merge.target, position: split.position + merge.position}
+}
+
+// Eine Stelle unter 0 entsteht nur an Änderungen, von denen eine auf dem
+// gemeinsamen Stand nicht gilt; sie bleibt bei 0, damit die Fassung richtig
+// aufgebaut bleibt.
+function mergeAtSplit(merge, split) {
+  if (merge.target !== split.item) return merge
+  return {...merge, target: split.new_item, position: Math.max(merge.position - split.position, 0)}
+}
+
+function mergeAtMerge(merge, other) {
+  if (merge.target !== other.item) return merge
+  return {...merge, target: other.target, position: merge.position + other.position}
 }
 
 // Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am selben

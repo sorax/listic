@@ -511,6 +511,74 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "verschmolzene Einträge" do
+    test "nach Beenden und Neustart trägt das Ziel den verschmolzenen Text, der verschwundene Eintrag fehlt in der Datenbank, und umgehängte gelöschte Einträge behalten ihren Löschzeitpunkt und bleiben wiederherstellbar" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      put_text(first, "Milch")
+      deleted_at = DateTime.add(DateTime.utc_now(), -5, :day)
+      second = seed_item(outline, %{text: " und Brot", position: 1})
+
+      gone =
+        seed_item(outline, %{
+          text: "weg",
+          parent_id: second.id,
+          position: 0,
+          deleted_at: deleted_at
+        })
+
+      deeper = seed_item(outline, %{text: "tief", parent_id: gone.id, position: 0})
+      third = seed_item(outline, %{text: "Käse", position: 2})
+      alice = connect(outline.id, @alice)
+      fresh = Ecto.UUID.generate()
+
+      changes = [
+        merge_item(second.id, first.id, 5),
+        # Ein neuer Eintrag, der verschmolzen wird, bevor er je geschrieben ist.
+        create(fresh, nil, third.id),
+        insert(fresh, 0, "laib"),
+        merge_item(fresh, third.id, 4)
+      ]
+
+      for {change, revision} <- Enum.with_index(changes) do
+        submit(alice, "k#{revision}", revision, change)
+        assert {:accepted, %{revision: _revision}} = next_event(alice)
+      end
+
+      first_id = first.id
+      gone_id = gone.id
+      deeper_id = deeper.id
+      third_id = third.id
+
+      assert %{
+               "items" => [
+                 %{
+                   "id" => ^first_id,
+                   "text" => "Milch und Brot",
+                   "children" => [
+                     %{"id" => ^gone_id, "deleted" => true, "children" => [%{"id" => ^deeper_id}]}
+                   ]
+                 },
+                 %{"id" => ^third_id, "text" => "Käselaib", "children" => []}
+               ]
+             } = restart(outline, alice)
+
+      stored = Map.new(load_items(outline), &{&1.id, &1})
+      assert Enum.sort(Map.keys(stored)) == Enum.sort([first.id, gone.id, deeper.id, third.id])
+      assert stored[gone.id].parent_id == first.id
+      assert stored[gone.id].deleted_at == deleted_at
+      assert positions(outline) == %{first.id => 0, gone.id => 0, deeper.id => 0, third.id => 1}
+
+      bob = connect(outline.id, @bob)
+      submit(bob, "k-restore", 0, restore_item(gone.id))
+      assert {:accepted, %{revision: 1}} = next_event(bob)
+
+      assert %{"items" => [%{"children" => [%{"id" => ^gone_id, "deleted" => false}]}, _third]} =
+               restart(outline, bob)
+    end
+  end
+
   describe "wenn das Schreiben fehlschlägt" do
     # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
     # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.

@@ -101,6 +101,10 @@ defmodule Listic.Sync.Text do
     end
   end
 
+  @doc "Die Länge eines Texts in UTF-16-Einheiten."
+  @spec utf16_length(String.t()) :: non_neg_integer()
+  def utf16_length(text), do: div(byte_size(utf16(text)), 2)
+
   @doc """
   Ob eine Position im Text liegt und kein Zeichen aus zwei UTF-16-Einheiten
   durchschneidet.
@@ -157,6 +161,19 @@ defmodule Listic.Sync.Text do
       |> Enum.reduce({[], [], 0}, fn op, acc -> split_op(op, acc, position) end)
 
     {front |> Enum.reverse() |> normalize(), back |> Enum.reverse() |> normalize()}
+  end
+
+  @doc """
+  Fügt die Deltas zweier Texte zu einem Delta auf dem verbundenen Text
+  zusammen, wie Verschmelzen die Texte verbindet: `front` gilt auf dem
+  vorderen Text der Länge `position`, `back` auf dem hinteren. `front` wird
+  bis zur Position aufgefüllt, dahinter folgt `back`. Das Ergebnis hat die
+  Normalform von `quill-delta`, wie bei `transform/2`.
+  """
+  @spec join_deltas(delta(), non_neg_integer(), delta()) :: delta()
+  def join_deltas(front, position, back) do
+    consumed = front |> Enum.map(&(&1["retain"] || &1["delete"] || 0)) |> Enum.sum()
+    normalize(front ++ prepend([], "retain", max(position - consumed, 0)) ++ back)
   end
 
   defp split_op(%{"insert" => _} = op, {front, back, offset}, position) do

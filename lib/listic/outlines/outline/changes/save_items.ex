@@ -1,12 +1,15 @@
 defmodule Listic.Outlines.Outline.Changes.SaveItems do
   @moduledoc """
   Schreibt beim Speichern einer Liste in derselben Transaktion erst die neuen
-  Einträge aus dem Argument `new_items`, dann die geänderten aus `items`.
+  Einträge aus dem Argument `new_items`, dann die geänderten aus `items`, und
+  entfernt zuletzt die durch Verschmelzen verschwundenen aus `removed_items`.
   Neue Einträge stehen vor den geänderten, weil ein geänderter Eintrag unter
-  einen neuen gerückt sein kann.
+  einen neuen gerückt sein kann; entfernt wird zuletzt, weil die gelöschten
+  Unter-Einträge eines verschwundenen Eintrags erst unter das Ziel rücken.
 
   Jeder geänderte Eintrag muss in der Datenbank schon zu dieser Liste
-  gehören; fehlt einer, scheitert das ganze Speichern.
+  gehören; fehlt einer, scheitert das ganze Speichern. Entfernt werden nur
+  Einträge dieser Liste.
   """
   use Ash.Resource.Change
 
@@ -20,13 +23,27 @@ defmodule Listic.Outlines.Outline.Changes.SaveItems do
     Ash.Changeset.after_action(changeset, fn changeset, outline ->
       new_items = Ash.Changeset.get_argument(changeset, :new_items)
       changes = Ash.Changeset.get_argument(changeset, :items)
+      removed = Ash.Changeset.get_argument(changeset, :removed_items)
 
       with :ok <- insert_items(outline, new_items, context),
            {:ok, items} <- fetch_items(outline, Enum.map(changes, & &1.id), context),
-           :ok <- update_items(items, changes, context) do
+           :ok <- update_items(items, changes, context),
+           :ok <- remove_items(outline, removed, context) do
         {:ok, outline}
       end
     end)
+  end
+
+  defp remove_items(_outline, [], _context), do: :ok
+
+  defp remove_items(outline, ids, context) do
+    Item
+    |> Ash.Query.filter(outline_id == ^outline.id and id in ^ids)
+    |> Ash.bulk_destroy(:remove, %{}, strategy: :atomic, return_errors?: true, scope: context)
+    |> case do
+      %Ash.BulkResult{status: :success} -> :ok
+      %Ash.BulkResult{errors: errors} -> {:error, errors}
+    end
   end
 
   defp insert_items(outline, new_items, context) do

@@ -125,6 +125,25 @@ export function splitDelta(delta, position) {
   return [front.chop().ops, back.chop().ops]
 }
 
+// Fügt die Deltas zweier Texte zu einem Delta auf dem verbundenen Text
+// zusammen, wie Verschmelzen die Texte verbindet: `front` gilt auf dem
+// vorderen Text der Länge `position`, `back` auf dem hinteren. `front` wird
+// bis zur Position aufgefüllt, dahinter folgt `back`. Das Ergebnis hat die
+// Normalform von `quill-delta`, wie `Listic.Sync.Text.join_deltas/3`.
+export function joinDeltas(front, position, back) {
+  const joined = new Delta()
+  let consumed = 0
+
+  for (const op of front) {
+    joined.push(op)
+    if (!("insert" in op)) consumed += op.retain ?? op.delete
+  }
+
+  if (position > consumed) joined.push({retain: position - consumed})
+  for (const op of back) joined.push(op)
+  return joined.chop().ops
+}
+
 // Fasst zwei aufeinanderfolgende Deltas am selben Text zu einem zusammen.
 export function composeDeltas(first, second) {
   return new Delta(first).compose(new Delta(second)).ops

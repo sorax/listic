@@ -18,6 +18,7 @@
 
 import {
   applyChange,
+  applyMergeAnyway,
   applySplitToDeleted,
   applyTextToDeleted,
   transform,
@@ -26,6 +27,10 @@ import {
 } from "./core.mjs"
 import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
 import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
+
+// Gründe, aus denen ein wartendes Verschmelzen in der Anzeige trotzdem gilt
+// (`#refresh`).
+const ANYWAY = ["has_children", "not_above"]
 
 export class Sync {
   #newId
@@ -154,6 +159,23 @@ export class Sync {
     return newItem
   }
 
+  // Verschmilzt den Eintrag `item` mit dem Ziel `target`, dem sichtbaren
+  // Eintrag direkt darüber, dessen Text `position` lang ist; alles gemessen am
+  // angezeigten Stand. Der Text von `item` kommt hinter den des Ziels, und
+  // `item` verschwindet. Der eigene Cursor steht danach an der Nahtstelle.
+  // Wirft einen `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie
+  // bei `edit` entscheidet allein der Server, ob das Verschmelzen gilt.
+  merge({item, target, position}) {
+    const change = {type: "merge", item, target, position}
+    if (!wellFormed(change)) throw new TypeError("Verschmelzen ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#cursor = {target, anchor: position, head: position}
+    this.#cursorUnreported = true
+
+    this.#refresh()
+  }
+
   // Verschiebt den Eintrag `item` samt allem darunter unter `parent` (`null`
   // für die oberste Ebene), direkt hinter den Vorgänger `after`, ohne
   // Vorgänger als ersten; alles gemessen am angezeigten Stand. Der eigene
@@ -240,7 +262,9 @@ export class Sync {
     // dieser wie nach eigenem Löschen nach oben. Dazu zählt ein Cursor in
     // einem Eintrag, den erst ein wartendes eigenes Teilen anlegt: Am
     // gelöschten Eintrag teilt die Anzeige verborgen und hängt den neuen
-    // darunter (`#refresh`).
+    // darunter (`#refresh`). Zeigt die neue Anzeige den Eintrag nicht als
+    // gelöscht, etwa wegen eines wartenden eigenen Wiederherstellens, bleibt
+    // der Cursor, wo er ist.
     const before = this.#display
     let deleted = null
 
@@ -249,21 +273,32 @@ export class Sync {
       this.#inFlight = false
       this.#refresh()
     } else {
-      const after = this.#passThroughQueue(change)
+      const {foreign: after, detour} = this.#passThroughQueue(change)
 
       if (this.#cursor) {
         this.#cursor = transformCursor(this.#cursor, after, before)
         if (this.#cursor === null) deleted = after.item
+        for (const step of detour) this.#cursor &&= transformCursor(this.#cursor, step, before)
       }
 
       const cursor = this.#cursor
       this.#refresh()
-      if (cursor !== null && transformCursor(cursor, after, this.#display) === null) deleted = after.item
+      if (
+        cursor !== null &&
+        transformCursor(cursor, after, this.#display) === null &&
+        isDeleted(this.#display, after.item)
+      ) {
+        deleted = after.item
+      }
     }
 
     if (deleted !== null) {
-      this.#placeAfterDelete(before, deleted)
-      if (!this.#ownEditor(sender)) this.#notify(deleted, sender.editor.name, textOf(before, deleted))
+      // Hatte ein wartendes eigenes Verschmelzen den gelöschten Eintrag in
+      // der Anzeige verschwinden lassen und gilt es nun nicht mehr, zeigt
+      // erst die neue Anzeige ihn wieder, als gelöscht.
+      const shown = before.items.has(deleted) ? before : this.#display
+      this.#placeAfterDelete(shown, deleted)
+      if (!this.#ownEditor(sender)) this.#notify(deleted, sender.editor.name, textOf(shown, deleted))
     }
   }
 
@@ -296,9 +331,9 @@ export class Sync {
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
-    const {change} = this.#queue.shift()
+    const entry = this.#queue.shift()
     this.#inFlight = false
-    this.#withdraw(change)
+    this.#withdraw(entry)
     this.#refresh()
   }
 
@@ -429,19 +464,48 @@ export class Sync {
   // durch ihre Fassung nach der fremden ersetzt. Gibt die Fassung der
   // fremden zurück, die nach allen wartenden gilt.
   //
-  // Eine wartende Änderung, die die Anzeige überspringt, hinterlässt den
-  // Stand unverändert; die Änderungen hinter ihr sind ohne sie formuliert.
-  // Die fremde geht deshalb unverändert an ihr vorbei.
+  // Eine wartende Änderung, die schon beim Einreihen nicht galt, etwa
+  // Tippen mit Zeilenumbruch, hinterlässt den Stand unverändert; die
+  // Änderungen hinter ihr sind ohne sie formuliert. Die fremde geht deshalb
+  // unverändert an ihr vorbei. Eine, die beim Einreihen galt, zählt weiter
+  // mit, auch wenn die Anzeige sie inzwischen überspringt: Die Änderungen
+  // hinter ihr sind mit ihr formuliert.
+  //
+  // Verschmilzt die fremde Änderung denselben Eintrag wie ein wartendes
+  // eigenes Verschmelzen, merkt sich dieses das für seine Ablehnung
+  // (`#withdraw`). Verschmilzt sie ihn in ein anderes Ziel, gilt das eigene
+  // nicht mehr, und der Text des Eintrags steht im fremden Ziel. Die
+  // wartenden Änderungen dahinter sind aber mit dem Text im eigenen Ziel
+  // formuliert. Sie werden deshalb zusätzlich an einem Umweg nachgezogen:
+  // einem Teilen des eigenen Ziels an der Nahtstelle, das den Eintrag
+  // wieder herauslöst, und dem fremden Verschmelzen. Gibt neben der Fassung
+  // der fremden die Änderungen dieses Umwegs zurück, nach allen wartenden.
   #passThroughQueue(foreign) {
     let current = foreign
+    let detour = []
 
     for (const entry of this.#queue) {
       const [foreignAfter, entryAfter] = transform(current, entry.change)
-      entry.change = entryAfter
-      if (entry.applies) current = foreignAfter
+      entry.change = detour.reduce((change, step, index) => {
+        const [stepAfter, changeAfter] = transform(step, change)
+        if (entry.counts) detour[index] = stepAfter
+        return changeAfter
+      }, entryAfter)
+
+      if (mergesSame(entry.change, current)) entry.mergedAway = true
+      if (overtaken(entry.change, current)) {
+        const {item, target, position} = entry.change
+        detour = [
+          ...detour,
+          {type: "split", item: target, position, new_item: item},
+          {type: "merge", item, target: current.target, position: current.position},
+        ]
+      }
+
+      if (entry.counts) current = foreignAfter
     }
 
-    return current
+    return {foreign: current, detour}
   }
 
   // Nimmt eine abgelehnte eigene Text-Änderung aus der Formulierung der
@@ -457,29 +521,52 @@ export class Sync {
   // Ein Paar an einem Eintrag, den der bestätigte Stand nicht kennt, etwa
   // aus einem abgelehnten eigenen Teilen, entfällt mit seinem Eintrag; die
   // übrigen Paare werden trotzdem zurückgenommen.
-  #withdraw(change) {
-    if (change.type !== "text") return
+  //
+  // Ebenso nimmt es ein abgelehntes eigenes Verschmelzen mit seiner Umkehrung
+  // heraus, einem Teilen des Ziels an der Stelle mit der ID des
+  // verschmolzenen Eintrags: Tippen hinter der Nahtstelle zielt danach wieder
+  // auf den unteren Eintrag. Hat schon ein anderer denselben Eintrag
+  // verschmolzen, steht sein Text schon im Ziel, und alles bleibt, wie es
+  // ist; ebenso, wenn das Verschmelzen schon beim Einreihen nicht galt.
+  //
+  // Ein abgelehntes eigenes Teilen wird nicht zurückgenommen: Tippen im
+  // neuen Eintrag verschwindet mit ihm. Steht hinter ihm noch eine Änderung
+  // am geteilten Eintrag, die mit dem kürzeren Text rechnet, etwa ein
+  // Verschmelzen des neuen Eintrags zurück, kann der Server sie ablehnen.
+  #withdraw(rejected) {
+    let inverse = this.#inverse(rejected)
+    if (inverse === null) return
+
+    // Wie in `#passThroughQueue` geht die Umkehrung an einer wartenden
+    // Änderung, die schon beim Einreihen nicht galt, unverändert vorbei.
+    for (const entry of this.#queue) {
+      const [inverseAfter, entryAfter] = transform(inverse, entry.change)
+      entry.change = entryAfter
+      if (entry.counts) inverse = inverseAfter
+    }
+  }
+
+  // Die Umkehrung einer abgelehnten eigenen Änderung auf dem bestätigten
+  // Stand, wie `#withdraw` sie braucht, oder `null`, wenn es nichts
+  // zurückzunehmen gibt.
+  #inverse({change, counts, mergedAway}) {
+    if (change.type === "merge") {
+      const {item, target, position} = change
+      return counts && !mergedAway ? {type: "split", item: target, position, new_item: item} : null
+    }
+
+    if (change.type !== "text") return null
 
     const edits = []
 
     for (const {target, delta} of change.edits) {
       const text = textOf(this.#confirmed, target)
       if (text === undefined) continue
-      if (!applyDelta(text, delta).ok) return
+      if (!applyDelta(text, delta).ok) return null
       edits.push({target, delta: invertDelta(delta, text)})
     }
 
-    if (edits.length === 0) return
-
-    let inverse = {type: "text", edits}
-
-    // Wie in `#passThroughQueue` geht die Umkehrung an einer wartenden
-    // Änderung, die die Anzeige überspringt, unverändert vorbei.
-    for (const entry of this.#queue) {
-      const [inverseAfter, entryAfter] = transform(inverse, entry.change)
-      entry.change = entryAfter
-      if (entry.applies) inverse = inverseAfter
-    }
+    return edits.length === 0 ? null : {type: "text", edits}
   }
 
   // Der Server hat die Änderung auf genau diesem Stand angenommen; gilt sie
@@ -491,10 +578,14 @@ export class Sync {
   }
 
   // Tippen an einem Eintrag, den jemand inzwischen gelöscht hat, ändert in
-  // der Anzeige dessen verborgenen Text, und Teilen teilt ihn verborgen. So
-  // bleibt jede wartende Änderung auf dem Stand formuliert, den die Anzeige
-  // vor ihr zeigt, auch wenn der Eintrag danach wiederhergestellt oder das
-  // Tippen abgelehnt wird.
+  // der Anzeige dessen verborgenen Text, und Teilen teilt ihn verborgen. Ein
+  // Verschmelzen gilt in der Anzeige auch dann, wenn der Eintrag inzwischen
+  // Unter-Einträge hat oder ein anderer zwischen ihn und das Ziel gekommen
+  // ist; bis zur Ablehnung bleibt Tippen hinter der Nahtstelle so, wo es war.
+  // So bleibt jede wartende Änderung auf dem Stand formuliert, den die
+  // Anzeige vor ihr zeigt, auch wenn der Eintrag danach wiederhergestellt
+  // oder das Tippen abgelehnt wird. Ob eine Änderung beim Einreihen galt,
+  // hält `counts` fest (`#passThroughQueue`).
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
       let result = applyChange(state, entry.change)
@@ -502,14 +593,29 @@ export class Sync {
         result = applyTextToDeleted(state, entry.change)
       } else if (!result.ok && result.error === "deleted_item" && entry.change.type === "split") {
         result = applySplitToDeleted(state, entry.change)
+      } else if (!result.ok && ANYWAY.includes(result.error) && entry.change.type === "merge") {
+        result = applyMergeAnyway(state, entry.change)
       }
 
       entry.applies = result.ok
+      entry.counts ??= result.ok
       return result.ok ? result.state : state
     }, this.#confirmed)
 
     this.#cursor = fitCursor(this.#display, this.#cursor)
   }
+}
+
+// Ob das wartende eigene Verschmelzen `own` von der fremden Änderung
+// `foreign` überholt wird: Sie verschmilzt denselben Eintrag in ein anderes
+// Ziel.
+function overtaken(own, foreign) {
+  return mergesSame(own, foreign) && own.target !== foreign.target
+}
+
+// Ob zwei Änderungen beide denselben Eintrag verschmelzen.
+function mergesSame(one, other) {
+  return one.type === "merge" && other.type === "merge" && one.item === other.item
 }
 
 function withCursor(state, connection, cursor) {
