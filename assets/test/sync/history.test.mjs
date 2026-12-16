@@ -1,0 +1,515 @@
+// Rückgängig und Wiederholen im Sync-Modul, an seiner Naht: eigene
+// Eingaben, Rückgängig, Wiederholen und Nachrichten des Servers hinein,
+// angezeigter Stand und ausgehende Einreichungen heraus. Die Uhr wird
+// hineingereicht.
+
+import {describe, test} from "node:test"
+import assert from "node:assert/strict"
+
+import {Sync} from "../../js/sync/sync.mjs"
+
+const PROCESS = "p1"
+const OWN = {connection: "c-own", editor: {id: "e-own", name: "Ich", color: "#000"}}
+const OTHER = {connection: "c-other", editor: {id: "e-other", name: "Du", color: "#fff"}}
+
+function uuid(number) {
+  return `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`
+}
+
+// Ein geladenes Sync-Modul mit einer Uhr, die nur auf Zuruf weiterläuft
+// (`clock.advance(ms)`).
+function loaded(items, {title = "", revision = 0} = {}) {
+  let next = 0
+  let nextItem = 0
+  const clock = {time: 1_000_000, advance: (ms) => (clock.time += ms)}
+  const sync = new Sync({
+    newId: () => `own-${++next}`,
+    newItemId: () => uuid(++nextItem),
+    now: () => clock.time,
+  })
+  sync.load({process: PROCESS, revision, state: {title, items}})
+  return {sync, clock}
+}
+
+// Reicht alles Wartende ein und lässt es so annehmen, wie es hinausging.
+// Gibt die angenommenen Änderungen zurück.
+function drain(sync) {
+  const changes = []
+
+  for (let submission = sync.nextSubmission(); submission; submission = sync.nextSubmission()) {
+    sync.accepted({revision: submission.revision + 1, id: submission.id, change: submission.change, sender: OWN})
+    changes.push(submission.change)
+  }
+
+  return changes
+}
+
+// Eine fremde Änderung auf der nächsten Revision. Vorher muss alles
+// Wartende angenommen sein oder die Revision `revision` genannt werden.
+function foreign(sync, revision, change, id = `other-${revision}`) {
+  sync.accepted({revision, id, change, sender: OTHER})
+}
+
+function textChange(target, delta) {
+  return {type: "text", edits: [{target, delta}]}
+}
+
+function texts(sync) {
+  const walk = (items) => items.filter((item) => !item.deleted).flatMap((item) => [item.text, ...walk(item.children)])
+  return walk(sync.view().items)
+}
+
+describe("Rückgängig und Wiederholen von Text", () => {
+  test("Rückgängig reicht das umgekehrte Delta ein, Wiederholen dessen Umkehrung", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: " und Brot"}])
+    drain(sync)
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(texts(sync), ["Milch"])
+    assert.deepEqual(drain(sync), [textChange("a", [{retain: 5}, {delete: 9}])])
+
+    assert.equal(sync.redo(), true)
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+    assert.deepEqual(drain(sync), [textChange("a", [{retain: 5}, {insert: " und Brot"}])])
+  })
+})
+
+describe("Schritte beim Tippen", () => {
+  test("Tippen im selben Ziel ohne Pause von mehr als einer Sekunde ist ein Schritt, auch wenn es einzeln hinausgeht", () => {
+    const {sync, clock} = loaded([{id: "a", text: ""}])
+
+    sync.edit("a", [{insert: "Ein"}], {target: "a", anchor: 3, head: 3})
+    sync.nextSubmission()
+    clock.advance(1000)
+    sync.edit("a", [{retain: 3}, {insert: " Satz."}], {target: "a", anchor: 9, head: 9})
+    clock.advance(1001)
+    sync.edit("a", [{retain: 9}, {insert: " Noch"}], {target: "a", anchor: 14, head: 14})
+    sync.edit("a", [{retain: 14}, {insert: " einer."}], {target: "a", anchor: 21, head: 21})
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Ein Satz."])
+    sync.undo()
+    assert.deepEqual(texts(sync), [""])
+    assert.equal(sync.undo(), false)
+
+    sync.redo()
+    assert.deepEqual(texts(sync), ["Ein Satz."])
+    sync.redo()
+    assert.deepEqual(texts(sync), ["Ein Satz. Noch einer."])
+    assert.equal(sync.redo(), false)
+  })
+
+  test("Tippen gleich nach einem Rückgängig ist ein eigener Schritt und geht getrennt hinaus", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+    const first = sync.nextSubmission()
+    sync.undo()
+
+    sync.edit("a", [{retain: 5}, {insert: "?"}], {target: "a", anchor: 6, head: 6})
+    sync.undo()
+
+    assert.deepEqual(texts(sync), ["Milch"])
+    sync.redo()
+    assert.deepEqual(texts(sync), ["Milch?"])
+    assert.equal(sync.redo(), false)
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+    assert.deepEqual(
+      drain(sync).map(({edits}) => edits[0].delta),
+      [
+        [{retain: 5}, {delete: 1}],
+        [{retain: 5}, {insert: "?"}],
+        [{retain: 5}, {delete: 1}],
+        [{retain: 5}, {insert: "?"}],
+      ],
+    )
+  })
+
+  test("ein Cursorsprung beginnt einen neuen Schritt", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.edit("a", [{insert: "?"}], {target: "a", anchor: 1, head: 1})
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Milch!"])
+  })
+
+  test("ein Cursor, der dort bleibt, wo das Tippen ihn hingesetzt hat, ist kein Sprung", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+    sync.select({target: "a", anchor: 6, head: 6})
+    sync.edit("a", [{retain: 6}, {insert: "?"}], {target: "a", anchor: 7, head: 7})
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Milch"])
+  })
+
+  test("Tippen in einem anderen Ziel beginnt einen neuen Schritt", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    sync.edit("b", [{retain: 4}, {insert: "!"}])
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Milch!", "Brot"])
+  })
+})
+
+function ids(sync) {
+  const walk = (items) => items.filter((item) => !item.deleted).flatMap((item) => [item.id, ...walk(item.children)])
+  return walk(sync.view().items)
+}
+
+describe("Rückgängig und Wiederholen von Anlegen, Löschen und Wiederherstellen", () => {
+  test("aus Anlegen, Rückgängig, Wiederholen wird ein Anlegen, Löschen, Wiederherstellen mit derselben ID", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    const item = sync.create({parent: null, after: "a"})
+
+    sync.undo()
+    assert.deepEqual(ids(sync), ["a"])
+    sync.redo()
+    assert.deepEqual(ids(sync), ["a", item])
+
+    assert.deepEqual(drain(sync), [
+      {type: "create", item, parent: null, after: "a"},
+      {type: "delete", item, replacement: uuid(2)},
+      {type: "restore", item},
+    ])
+  })
+
+  test("Rückgängig eines eigenen Löschens bringt den Eintrag samt allem darunter zurück, Wiederholen löscht mit frischer Ersatz-ID", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: "b", text: "Brot", children: [{id: "c", text: "Vollkorn", children: [{id: "d", text: "dunkel"}]}]},
+    ])
+    sync.delete({item: "b"})
+
+    sync.undo()
+    assert.deepEqual(ids(sync), ["a", "b", "c", "d"])
+    sync.redo()
+    assert.deepEqual(ids(sync), ["a"])
+
+    assert.deepEqual(drain(sync), [
+      {type: "delete", item: "b", replacement: uuid(1)},
+      {type: "restore", item: "b"},
+      {type: "delete", item: "b", replacement: uuid(2)},
+    ])
+  })
+
+  test("Rückgängig eines Wiederherstellens löscht den Eintrag wieder", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: "b", text: "Brot", deleted: true},
+    ])
+    sync.restore({item: "b"})
+
+    sync.undo()
+    assert.deepEqual(ids(sync), ["a"])
+
+    assert.deepEqual(drain(sync), [
+      {type: "restore", item: "b"},
+      {type: "delete", item: "b", replacement: uuid(1)},
+    ])
+  })
+})
+
+// Der Baum der Anzeige als verschachtelte Listen aus ID, Text und Haken.
+function tree(sync) {
+  const walk = (items) =>
+    items
+      .filter((item) => !item.deleted)
+      .map((item) => [item.id, item.text, item.checked, ...(item.children.some((c) => !c.deleted) ? [walk(item.children)] : [])])
+  return walk(sync.view().items)
+}
+
+describe("Rückgängig und Wiederholen von Verschieben und Abhaken", () => {
+  test("Rückgängig verschiebt an den früheren Platz, Wiederholen wieder an den neuen", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: "x", text: "gelöscht", deleted: true},
+      {id: "b", text: "Brot"},
+      {id: "c", text: "Käse"},
+    ])
+    sync.move({item: "b", parent: "c", after: null})
+
+    sync.undo()
+    assert.deepEqual(ids(sync), ["a", "b", "c"])
+    sync.redo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false], ["c", "Käse", false, [["b", "Brot", false]]]])
+
+    assert.deepEqual(drain(sync), [
+      {type: "move", item: "b", parent: "c", after: null},
+      {type: "move", item: "b", parent: null, after: "a"},
+      {type: "move", item: "b", parent: "c", after: null},
+    ])
+  })
+
+  test("Rückgängig setzt den früheren Haken, Wiederholen wieder den neuen", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false]])
+    sync.redo()
+    assert.deepEqual(tree(sync), [["a", "Milch", true]])
+
+    assert.deepEqual(drain(sync), [
+      {type: "check", item: "a", value: true},
+      {type: "check", item: "a", value: false},
+      {type: "check", item: "a", value: true},
+    ])
+  })
+})
+
+// Die ID eines verschmolzenen Eintrags; ein Teilen braucht als neue ID eine
+// UUID.
+const B = uuid(100)
+
+describe("Rückgängig und Wiederholen von Teilen und Verschmelzen", () => {
+  test("Rückgängig eines Teilens verschmilzt, Wiederholen teilt wieder mit derselben ID", () => {
+    const {sync} = loaded([{id: "a", text: "Milch und Brot"}])
+    const item = sync.split({item: "a", position: 5})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch und Brot", false]])
+    sync.redo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false], [item, " und Brot", false]])
+
+    assert.deepEqual(drain(sync), [
+      {type: "split", item: "a", position: 5, new_item: item},
+      {type: "merge", item, target: "a", position: 5},
+      {type: "split", item: "a", position: 5, new_item: item},
+    ])
+  })
+
+  test("Rückgängig eines Verschmelzens teilt an der früheren Stelle mit der früheren ID, Wiederholen verschmilzt wieder", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: B, text: " und Brot"},
+    ])
+    sync.merge({item: B, target: "a", position: 5})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false], [B, " und Brot", false]])
+    sync.redo()
+    assert.deepEqual(tree(sync), [["a", "Milch und Brot", false]])
+
+    assert.deepEqual(drain(sync), [
+      {type: "merge", item: B, target: "a", position: 5},
+      {type: "split", item: "a", position: 5, new_item: B},
+      {type: "merge", item: B, target: "a", position: 5},
+    ])
+  })
+
+  test("stand der verschmolzene Eintrag woanders, als das Teilen ihn hinlegt, folgt ein Verschieben an den früheren Platz", () => {
+    const {sync} = loaded([{id: "a", text: "Milch", children: [{id: B, text: "Brot"}]}])
+    sync.merge({item: B, target: "a", position: 5})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false, [[B, "Brot", false]]]])
+
+    assert.deepEqual(drain(sync).slice(1), [
+      {type: "split", item: "a", position: 5, new_item: B},
+      {type: "move", item: B, parent: "a", after: null},
+    ])
+  })
+
+  test("auch unter dem Zweig des Geschwisters davor kommt er an seinen früheren Platz zurück", () => {
+    const {sync} = loaded([
+      {id: "p", text: "Einkauf", children: [{id: "c", text: "Milch"}]},
+      {id: B, text: "Brot"},
+    ])
+    sync.merge({item: B, target: "c", position: 5})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [
+      ["p", "Einkauf", false, [["c", "Milch", false]]],
+      [B, "Brot", false],
+    ])
+
+    assert.deepEqual(drain(sync).slice(1), [
+      {type: "split", item: "c", position: 5, new_item: B},
+      {type: "move", item: B, parent: null, after: "p"},
+    ])
+  })
+
+  test("war der verschmolzene Eintrag abgehakt, folgt ein Abhaken", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: B, text: "Brot", checked: true},
+    ])
+    sync.merge({item: B, target: "a", position: 5})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false], [B, "Brot", true]])
+
+    assert.deepEqual(drain(sync).slice(1), [
+      {type: "split", item: "a", position: 5, new_item: B},
+      {type: "check", item: B, value: true},
+    ])
+
+    // Wiederholen nimmt erst den Haken und verschmilzt dann.
+    sync.redo()
+    assert.deepEqual(tree(sync), [["a", "MilchBrot", false]])
+    assert.deepEqual(drain(sync), [
+      {type: "check", item: B, value: false},
+      {type: "merge", item: B, target: "a", position: 5},
+    ])
+  })
+})
+
+describe("Verlauf", () => {
+  test("eine neue eigene Änderung leert die wiederholbaren Schritte", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    sync.undo()
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+
+    assert.equal(sync.redo(), false)
+    assert.deepEqual(tree(sync), [["a", "Milch!", false]])
+  })
+
+  test("ohne eigenen Schritt tun Rückgängig und Wiederholen nichts", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+
+    assert.equal(sync.undo(), false)
+    assert.equal(sync.redo(), false)
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("nach einem vollen Stand ist der Verlauf leer", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    sync.check({item: "a", value: false})
+    sync.undo()
+
+    sync.load({process: PROCESS, revision: 5, state: {title: "", items: [{id: "a", text: "Milch"}]}})
+
+    assert.equal(sync.undo(), false)
+    assert.equal(sync.redo(), false)
+  })
+
+  test("lehnt der Server eine gewöhnliche eigene Änderung ab, verschwindet ihr Schritt, ältere bleiben", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    sync.check({item: "a", value: true})
+    drain(sync)
+    sync.check({item: "b", value: true})
+
+    const submission = sync.nextSubmission()
+    sync.rejected({id: submission.id})
+
+    sync.undo()
+    assert.deepEqual(tree(sync), [["a", "Milch", false], ["b", "Brot", false]])
+    assert.deepEqual(drain(sync), [{type: "check", item: "a", value: false}])
+    assert.equal(sync.undo(), false)
+  })
+
+  test("lehnt der Server Tippen ab, ist der jüngere Schritt danach ohne dieses Tippen formuliert", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: " und"}], {target: "a", anchor: 9, head: 9})
+    const typing = sync.nextSubmission()
+    sync.split({item: "a", position: 9})
+
+    sync.rejected({id: typing.id})
+    assert.deepEqual(texts(sync), ["Milch", ""])
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Milch"])
+    assert.equal(sync.undo(), false)
+  })
+})
+
+describe("fremde Änderungen im Verlauf", () => {
+  test("trifft vor dem Rückgängig fremder Text im selben Ziel ein, nimmt Rückgängig nur den eigenen zurück", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: " und Brot"}])
+    drain(sync)
+
+    foreign(sync, 2, textChange("a", [{insert: "Frische "}, {retain: 14}, {insert: "!"}]))
+    assert.deepEqual(texts(sync), ["Frische Milch und Brot!"])
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Frische Milch!"])
+    sync.redo()
+    assert.deepEqual(texts(sync), ["Frische Milch und Brot!"])
+  })
+
+  test("eine fremde Änderung geht durch die rückgängig machbaren und die wiederholbaren Schritte, vom jüngsten zum ältesten", () => {
+    const {sync, clock} = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "1"}])
+    clock.advance(2000)
+    sync.edit("a", [{retain: 6}, {insert: "2"}])
+    clock.advance(2000)
+    sync.edit("a", [{retain: 7}, {insert: "3"}])
+    drain(sync)
+    sync.undo()
+    drain(sync)
+
+    // Die drei Eingaben gingen zusammengefasst als eine Änderung hinaus.
+    foreign(sync, 3, textChange("a", [{insert: "> "}]))
+
+    sync.undo()
+    sync.undo()
+    assert.deepEqual(texts(sync), ["> Milch"])
+    sync.redo()
+    sync.redo()
+    sync.redo()
+    assert.deepEqual(texts(sync), ["> Milch123"])
+  })
+
+  test("eine fremde Änderung, die eintrifft, während eigene noch warten, geht in der Fassung nach ihnen durch den Verlauf", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    const pending = sync.nextSubmission()
+    const item = sync.split({item: "a", position: 2})
+
+    foreign(sync, 1, textChange("a", [{retain: 5}, {insert: " und Brot"}]))
+    assert.deepEqual(texts(sync), ["Mi", "lch und Brot!"])
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Milch und Brot!"])
+    sync.undo()
+    assert.deepEqual(texts(sync), ["Milch und Brot"])
+
+    sync.accepted({revision: 2, id: pending.id, change: textChange("a", [{retain: 14}, {insert: "!"}]), sender: OWN})
+    assert.deepEqual(drain(sync), [
+      {type: "split", item: "a", position: 2, new_item: item},
+      {type: "merge", item, target: "a", position: 2},
+      textChange("a", [{retain: 14}, {delete: 1}]),
+    ])
+  })
+})
+
+describe("eigener Cursor bei Rückgängig und Wiederholen", () => {
+  test("bei Text steht er danach an der Stelle der Änderung", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    sync.edit("a", [{retain: 2}, {insert: "XY"}], {target: "a", anchor: 4, head: 4})
+    sync.select({target: "b", anchor: 0, head: 0})
+
+    sync.undo()
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 2, head: 2})
+    sync.redo()
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 4, head: 4})
+  })
+
+  test("verschwindet sein Eintrag, steht er wie nach eigenem Löschen am Ende des Eintrags darüber", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    const item = sync.create({parent: null, after: "a", focus: true})
+    assert.deepEqual(sync.cursor(), {target: item, anchor: 0, head: 0})
+
+    sync.undo()
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
+  })
+
+  test("Rückgängig eines Teilens setzt ihn an die Nahtstelle", () => {
+    const {sync} = loaded([{id: "a", text: "Milch und Brot"}])
+    sync.split({item: "a", position: 5})
+
+    sync.undo()
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 5, head: 5})
+  })
+})
