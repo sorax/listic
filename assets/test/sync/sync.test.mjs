@@ -324,13 +324,7 @@ describe("Teilen", () => {
     assert.deepEqual(texts(sync), ["Milch", " und dunkles Brot"])
     assert.deepEqual(sync.cursor(), {target: foreign, anchor: 13, head: 13})
 
-    const rebased = {
-      type: "text",
-      edits: [
-        {target: "a", delta: []},
-        {target: foreign, delta: [{retain: 5}, {insert: "dunkles "}]},
-      ],
-    }
+    const rebased = textChange(foreign, [{retain: 5}, {insert: "dunkles "}])
 
     sync.accepted({revision: 2, id: submission.id, change: rebased, sender: OWN})
     assert.deepEqual(texts(sync), ["Milch", " und dunkles Brot"])

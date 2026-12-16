@@ -332,6 +332,33 @@ defmodule Listic.OutlineServerTest do
       assert state.items[fresh].text == " und dunkles Brot"
     end
 
+    test "löscht jemand den hinteren Teil gleich nach dem Teilen, gilt Tippen im vorderen Teil weiter" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "a0", 0, insert(item.id, 0, "Milch und Brot"))
+      for connection <- [alice, bob], do: assert({:accepted, _change} = next_event(connection))
+
+      fresh = Ecto.UUID.generate()
+      submit(alice, "a1", 1, split_item(item.id, 5, fresh))
+      submit(alice, "a2", 2, delete_item(fresh))
+      assert {:accepted, %{revision: 2}} = next_event(bob)
+      assert {:accepted, %{revision: 3}} = next_event(bob)
+
+      # Bob kennt weder das Teilen noch das Löschen und tippt vorn.
+      submit(bob, "b1", 1, insert(item.id, 0, "Frische "))
+
+      assert {:accepted, %{revision: 4, change: transformed}} = next_event(bob)
+      assert transformed == insert(item.id, 0, "Frische ")
+
+      state = connect(outline.id, @carol).joined.state
+      assert state.items[item.id].text == "Frische Milch"
+      assert state.items[fresh].deleted
+    end
+
     test "verschieben zwei Verbindungen auf derselben Revision denselben Eintrag, gilt überall die später eingereihte Verschiebung" do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items

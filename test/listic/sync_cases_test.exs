@@ -11,7 +11,8 @@ defmodule Listic.SyncCasesTest do
   - `transform`: `name`, `state`, die Änderungen `a` und `b`, `first` (`"a"`
     oder `"b"`, die früher eingereihte) und `expected` mit beiden angepassten
     Fassungen unter `a` und `b`. Zusätzlich müssen beide Wege vom Stand aus
-    zum selben Stand führen.
+    zum selben Stand führen. Ein Fall ohne `state` prüft nur die Fassungen,
+    für Änderungen, von denen auf jedem Stand eine nicht gilt.
   """
   use ExUnit.Case, async: true
 
@@ -54,10 +55,10 @@ defmodule Listic.SyncCasesTest do
     end
   end
 
-  # Prüft beide Fassungen und dass beide Wege zum selben Stand führen: erst
-  # die frühere, dann die nachgezogene spätere, oder erst die spätere, dann
-  # die nachgezogene frühere.
-  defp run_transform(%{"state" => state, "first" => first, "expected" => expected} = example) do
+  # Prüft beide Fassungen und, wenn der Fall einen Stand hat, dass beide Wege
+  # zum selben Stand führen: erst die frühere, dann die nachgezogene spätere,
+  # oder erst die spätere, dann die nachgezogene frühere.
+  defp run_transform(%{"first" => first, "expected" => expected} = example) do
     second = if first == "a", do: "b", else: "a"
     earlier = example[first]
     later = example[second]
@@ -67,7 +68,12 @@ defmodule Listic.SyncCasesTest do
     assert earlier_after == expected[first]
     assert later_after == expected[second]
 
-    state = State.from_wire(state)
+    if state = example["state"] do
+      assert_converges(State.from_wire(state), {earlier, later_after}, {later, earlier_after})
+    end
+  end
+
+  defp assert_converges(state, {earlier, later_after}, {later, earlier_after}) do
     assert {:ok, via_earlier} = Sync.apply_change(state, earlier)
     assert {:ok, via_earlier} = Sync.apply_change(via_earlier, later_after)
     assert {:ok, via_later} = Sync.apply_change(state, later)

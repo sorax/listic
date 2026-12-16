@@ -451,9 +451,12 @@ defmodule Listic.Sync do
   # später eingereihten.
   def transform(earlier, later), do: {earlier, later}
 
-  # Trennt das Paar am geteilten Eintrag an der Stelle in zwei Paare: Was
-  # davor liegt, bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen.
-  # Trägt die Text-Änderung schon ein Paar für den neuen Eintrag, ist auf dem
+  # Trennt das Paar am geteilten Eintrag an der Stelle: Was davor liegt,
+  # bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen. Ein Teil
+  # ohne Wirkung wird kein Paar, damit die Text-Änderung keinen Eintrag nennt,
+  # den sie nicht ändert; wird dieser gelöscht, gilt sie so weiter. Bleibt
+  # kein Teil mit Wirkung, bleibt das Paar am Eintrag. Trägt die
+  # Text-Änderung schon ein Paar für den neuen Eintrag, ist auf dem
   # gemeinsamen Stand eine der beiden ungültig: Entweder gibt es den Eintrag
   # dort, oder seine ID ist frei. Die Text-Änderung bleibt dann unverändert,
   # damit je Ziel höchstens ein Paar steht.
@@ -464,8 +467,7 @@ defmodule Listic.Sync do
       edits =
         Enum.flat_map(text["edits"], fn
           %{"target" => ^item, "delta" => delta} = edit ->
-            {front, back} = Text.split_delta(delta, position)
-            [%{edit | "delta" => front}, %{"target" => new_item, "delta" => back}]
+            split_edit(edit, new_item, Text.split_delta(delta, position))
 
           edit ->
             [edit]
@@ -474,6 +476,12 @@ defmodule Listic.Sync do
       %{text | "edits" => edits}
     end
   end
+
+  defp split_edit(edit, _new_item, {front, []}), do: [%{edit | "delta" => front}]
+  defp split_edit(_edit, new_item, {[], back}), do: [%{"target" => new_item, "delta" => back}]
+
+  defp split_edit(edit, new_item, {front, back}),
+    do: [%{edit | "delta" => front}, %{"target" => new_item, "delta" => back}]
 
   defp shift_split(split, text) do
     case Enum.find(text["edits"], &(&1["target"] == split["item"])) do

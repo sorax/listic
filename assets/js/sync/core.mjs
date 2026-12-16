@@ -424,12 +424,15 @@ export function transform(earlier, later) {
   ]
 }
 
-// Trennt das Paar am geteilten Eintrag an der Stelle in zwei Paare: Was davor
-// liegt, bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen. Trägt
-// die Text-Änderung schon ein Paar für den neuen Eintrag, ist auf dem
-// gemeinsamen Stand eine der beiden ungültig: Entweder gibt es den Eintrag
-// dort, oder seine ID ist frei. Die Text-Änderung bleibt dann unverändert,
-// damit je Ziel höchstens ein Paar steht.
+// Trennt das Paar am geteilten Eintrag an der Stelle: Was davor liegt,
+// bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen. Ein Teil ohne
+// Wirkung wird kein Paar, damit die Text-Änderung keinen Eintrag nennt, den
+// sie nicht ändert; wird dieser gelöscht, gilt sie so weiter. Bleibt kein Teil
+// mit Wirkung, bleibt das Paar am Eintrag. Trägt die Text-Änderung schon ein
+// Paar für den neuen Eintrag, ist auf dem gemeinsamen Stand eine der beiden
+// ungültig: Entweder gibt es den Eintrag dort, oder seine ID ist frei. Die
+// Text-Änderung bleibt dann unverändert, damit je Ziel höchstens ein Paar
+// steht.
 function splitEdits(text, {item, position, new_item: newItem}) {
   if (text.edits.some(({target}) => target === newItem)) return text
 
@@ -437,6 +440,8 @@ function splitEdits(text, {item, position, new_item: newItem}) {
     if (edit.target !== item) return [edit]
 
     const [front, back] = splitDelta(edit.delta, position)
+    if (back.length === 0) return [{...edit, delta: front}]
+    if (front.length === 0) return [{target: newItem, delta: back}]
     return [{...edit, delta: front}, {target: newItem, delta: back}]
   })
 

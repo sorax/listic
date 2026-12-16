@@ -1488,7 +1488,7 @@
       "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
       "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "a",
-      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": []}]}, "b": {"type": "split", "item": "a", "position": 6, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 6, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Text an X an Teilen von X: ein Löschen über die Stelle hinweg wird aufgeteilt",
@@ -1504,7 +1504,7 @@
       "a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "a", "delta": [{"retain": 9}, {"insert": "!"}]}]},
       "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "a",
-      "expected": {"a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "a", "delta": []}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 4}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 4}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Teilen an Stelle 0 an Text: eine Einfügung am Anfang gehört zum vorderen Teil",
@@ -1512,7 +1512,7 @@
       "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]},
       "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "b",
-      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": []}]}, "b": {"type": "split", "item": "a", "position": 8, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]}, "b": {"type": "split", "item": "a", "position": 8, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Teilen an Stelle 0 an Text weiter hinten: die Text-Änderung zielt ganz auf den neuen Eintrag",
@@ -1520,7 +1520,7 @@
       "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 1}]}]},
       "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "a",
-      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": []}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 2}, {"delete": 1}]}]}, "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 2}, {"delete": 1}]}]}, "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Text an Teilen mit Zeichen aus zwei UTF-16-Einheiten",
@@ -1528,7 +1528,7 @@
       "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"insert": "x"}]}]},
       "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "a",
-      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": []}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 1}, {"insert": "x"}]}]}, "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 1}, {"insert": "x"}]}]}, "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Text an Teilen mit Zeichen aus zwei UTF-16-Einheiten: ersetztes Zeichen vor der Stelle",
@@ -1536,7 +1536,7 @@
       "a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 2}, {"insert": "🍞"}]}]},
       "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "b",
-      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "🍞"}, {"delete": 2}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": []}]}, "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "🍞"}, {"delete": 2}]}]}, "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Text an einem anderen Eintrag bleibt an Teilen unverändert",
@@ -1545,6 +1545,37 @@
       "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
       "first": "a",
       "expected": {"a": {"type": "text", "edits": [{"target": "b", "delta": [{"retain": 4}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: Tippen nur vor der Stelle nennt den neuen Eintrag nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 9, "head": 9}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]}, "b": {"type": "split", "item": "a", "position": 13, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: Tippen nur hinter der Stelle nennt den geteilten Eintrag nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 10}, {"insert": "dunkles "}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 5}, {"insert": "dunkles "}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: ein leeres Delta am geteilten Eintrag bleibt ein Paar an ihm",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": []}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": []}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: trägt die Text-Änderung schon ein Paar für den neuen Eintrag, bleibt sie unverändert; ohne Stand, weil auf jedem eine der beiden nicht gilt",
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 9}, {"insert": "!"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"insert": "x"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 9}, {"insert": "!"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"insert": "x"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
     },
     {
       "name": "Teilen an Teilen desselben Eintrags: das mit der größeren Stelle zielt auf den neuen Eintrag des anderen; größere früher",
