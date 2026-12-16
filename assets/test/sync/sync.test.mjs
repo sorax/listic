@@ -44,6 +44,15 @@ describe("eigene Änderungen", () => {
       change: textChange("a", [{retain: 5}, {insert: "!"}]),
     })
   })
+
+  test("eine fehlerhaft aufgebaute Eingabe wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    assert.throws(() => sync.edit("a", [{retain: 0}, {insert: "!"}]), TypeError)
+
+    assert.deepEqual(texts(sync), ["Milch"])
+    assert.equal(sync.nextSubmission(), null)
+  })
 })
 
 describe("Einreichen", () => {
@@ -368,5 +377,18 @@ describe("Strom", () => {
       sync.accepted({revision: 4, id: "o1", change: textChange("a", [{insert: "x"}]), sender: OTHER}),
     )
     assert.deepEqual(texts(sync), ["Milch"])
+  })
+
+  test("eine angenommene Änderung, die auf dem bestätigten Stand nicht gilt, wirft und lässt den Stand unverändert", () => {
+    const sync = loaded([{id: "a", text: "Milch"}], {revision: 4})
+
+    assert.throws(
+      () => sync.accepted({revision: 5, id: "o1", change: textChange("a", [{delete: 9}]), sender: OTHER}),
+      /Angenommene Änderung gilt nicht/,
+    )
+    assert.deepEqual(texts(sync), ["Milch"])
+
+    sync.accepted({revision: 5, id: "o2", change: textChange("a", [{insert: "x"}]), sender: OTHER})
+    assert.deepEqual(texts(sync), ["xMilch"])
   })
 })
