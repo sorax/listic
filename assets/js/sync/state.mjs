@@ -1,0 +1,95 @@
+// Der Stand einer Liste im Browser: Titel, Einträge samt der Angabe
+// „gelöscht“ und die Cursor der Verbindungen. Gegenstück zu
+// `Listic.Sync.State`, mit derselben JSON-Form (`toWire`, `fromWire`):
+//
+//     {
+//       "title": "Einkauf",
+//       "items": [
+//         {"id": "a", "text": "Milch", "checked": false, "deleted": false,
+//          "children": [...]}
+//       ],
+//       "cursors": {"<Verbindungs-ID>": {"target": "a", "anchor": 0, "head": 5}}
+//     }
+//
+// Intern hält der Stand die Einträge flach in einer `Map` nach ID und die
+// Reihenfolge der Geschwister je Elternteil (`null` für die oberste Ebene).
+// Ein Stand wird nie verändert; wer ihn ändert, baut einen neuen.
+
+// Das Ziel einer Text-Änderung oder eines Cursors, das den Titel meint.
+export const TITLE = "title"
+
+// Liest einen Stand aus seiner JSON-Form. Fehlende Felder `checked`,
+// `deleted`, `children` und `cursors` bekommen die leeren Werte.
+export function fromWire(wire) {
+  const items = new Map()
+  const children = new Map([[null, []]])
+
+  const visit = (list, parent) => {
+    for (const item of list) {
+      items.set(item.id, {
+        id: item.id,
+        text: item.text ?? "",
+        checked: item.checked ?? false,
+        deleted: item.deleted ?? false,
+        parent,
+      })
+
+      if (!children.has(parent)) children.set(parent, [])
+      children.get(parent).push(item.id)
+      visit(item.children ?? [], item.id)
+    }
+  }
+
+  visit(wire.items ?? [], null)
+
+  const cursors = {}
+  for (const [connection, cursor] of Object.entries(wire.cursors ?? {})) {
+    cursors[connection] = {target: cursor.target, anchor: cursor.anchor, head: cursor.head}
+  }
+
+  return {title: wire.title, items, children, cursors}
+}
+
+// Schreibt einen Stand in seine JSON-Form.
+export function toWire(state) {
+  const tree = (parent) =>
+    (state.children.get(parent) ?? []).map((id) => {
+      const item = state.items.get(id)
+
+      return {
+        id,
+        text: item.text,
+        checked: item.checked,
+        deleted: item.deleted,
+        children: tree(id),
+      }
+    })
+
+  const cursors = {}
+  for (const [connection, cursor] of Object.entries(state.cursors)) {
+    cursors[connection] = {target: cursor.target, anchor: cursor.anchor, head: cursor.head}
+  }
+
+  return {title: state.title, items: tree(null), cursors}
+}
+
+// Der Text des Ziels, oder `undefined`, wenn es kein solches Ziel gibt.
+export function textOf(state, target) {
+  return target === TITLE ? state.title : state.items.get(target)?.text
+}
+
+// Setzt den Text des Ziels, das es geben muss.
+export function putText(state, target, text) {
+  if (target === TITLE) return {...state, title: text}
+
+  const items = new Map(state.items)
+  items.set(target, {...items.get(target), text})
+  return {...state, items}
+}
+
+// Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
+// ihm wurde gelöscht. Der Eintrag muss existieren.
+export function isDeleted(state, id) {
+  const item = state.items.get(id)
+  return item.deleted || (item.parent !== null && isDeleted(state, item.parent))
+}

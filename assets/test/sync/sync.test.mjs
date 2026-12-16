@@ -1,0 +1,394 @@
+// Das Sync-Modul an seiner Naht: Eingaben und Nachrichten des Servers
+// hinein, angezeigter Stand, eigener Cursor und ausgehende Einreichungen
+// heraus.
+
+import {describe, test} from "node:test"
+import assert from "node:assert/strict"
+
+import {Sync} from "../../js/sync/sync.mjs"
+
+const PROCESS = "p1"
+const OWN = {connection: "c-own", editor: {id: "e-own", name: "Ich", color: "#000"}}
+const OTHER = {connection: "c-other", editor: {id: "e-other", name: "Du", color: "#fff"}}
+
+function sequentialIds() {
+  let next = 0
+  return () => `own-${++next}`
+}
+
+function loaded(items, {title = "", revision = 0} = {}) {
+  const sync = new Sync({newId: sequentialIds()})
+  sync.load({process: PROCESS, revision, state: {title, items}})
+  return sync
+}
+
+function textChange(target, delta) {
+  return {type: "text", edits: [{target, delta}]}
+}
+
+function texts(sync) {
+  return sync.view().items.map((item) => item.text)
+}
+
+describe("eigene Änderungen", () => {
+  test("erscheinen sofort in der Anzeige und gehen auf dem bestätigten Stand hinaus", () => {
+    const sync = loaded([{id: "a", text: "Milch"}], {revision: 7})
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+
+    assert.deepEqual(texts(sync), ["Milch!"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 7,
+      change: textChange("a", [{retain: 5}, {insert: "!"}]),
+    })
+  })
+
+  test("eine fehlerhaft aufgebaute Eingabe wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    assert.throws(() => sync.edit("a", [{retain: 0}, {insert: "!"}]), TypeError)
+
+    assert.deepEqual(texts(sync), ["Milch"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+})
+
+describe("Einreichen", () => {
+  test("immer nur eine Änderung ist unterwegs; die nächste geht erst nach der Annahme hinaus", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}], {revision: 3})
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    sync.edit("b", [{retain: 4}, {insert: "?"}])
+
+    const first = sync.nextSubmission()
+    assert.equal(first.id, "own-1")
+    assert.equal(sync.nextSubmission(), null)
+
+    sync.accepted({revision: 4, id: first.id, change: first.change, sender: OWN})
+
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-2",
+      process: PROCESS,
+      revision: 4,
+      change: textChange("b", [{retain: 4}, {insert: "?"}]),
+    })
+    assert.equal(sync.nextSubmission(), null)
+    assert.deepEqual(texts(sync), ["Milch!", "Brot?"])
+  })
+})
+
+describe("fremde Änderungen", () => {
+  test("bei mehreren wartenden Änderungen zeigt die Anzeige alle Eingaben, und die wartenden sind danach auf dem neuen Stand formuliert", () => {
+    const sync = loaded([{id: "a", text: "abc"}])
+
+    sync.edit("a", [{retain: 1}, {insert: "X"}])
+    const first = sync.nextSubmission()
+    sync.edit("a", [{retain: 4}, {insert: "Y"}])
+    assert.deepEqual(texts(sync), ["aXbcY"])
+
+    sync.accepted({revision: 1, id: "other-1", change: textChange("a", [{insert: "Z"}]), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["ZaXbcY"])
+
+    // Der Server zieht die eigene, unterwegs gewesene Änderung an der fremden
+    // nach und nimmt sie in dieser Fassung an.
+    sync.accepted({revision: 2, id: first.id, change: textChange("a", [{retain: 2}, {insert: "X"}]), sender: OWN})
+
+    assert.deepEqual(texts(sync), ["ZaXbcY"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-2",
+      process: PROCESS,
+      revision: 2,
+      change: textChange("a", [{retain: 5}, {insert: "Y"}]),
+    })
+  })
+
+  test("eine fremde Einfügung an derselben Stelle wie eine wartende steht vorn", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 1}, {insert: "X"}])
+
+    sync.accepted({revision: 1, id: "other-1", change: textChange("a", [{retain: 1}, {insert: "Z"}]), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["aZXb"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 2}, {insert: "X"}]))
+  })
+
+  test("eine eigene angenommene Änderung, die nicht vorn in der Warteschlange steht, gilt als fremd", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 2}, {insert: "X"}])
+    const waiting = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "own-0", change: textChange("a", [{insert: "Z"}]), sender: OWN})
+
+    assert.deepEqual(texts(sync), ["ZabX"])
+    assert.equal(sync.nextSubmission(), null)
+
+    sync.accepted({revision: 2, id: waiting.id, change: textChange("a", [{retain: 3}, {insert: "X"}]), sender: OWN})
+    assert.deepEqual(texts(sync), ["ZabX"])
+  })
+
+  test("eine wartende Änderung, die die Anzeige überspringt, verschiebt die fremde nicht", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 1}, {insert: "\n"}])
+    const invalid = sync.nextSubmission()
+    sync.edit("a", [{retain: 2}, {insert: "c"}])
+
+    sync.accepted({revision: 1, id: "other-1", change: textChange("a", [{retain: 2}, {insert: "Z"}]), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["abZc"])
+
+    sync.rejected({id: invalid.id, reason: "line_break"})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 3}, {insert: "c"}]))
+    assert.deepEqual(texts(sync), ["abZc"])
+  })
+})
+
+describe("Ablehnung", () => {
+  test("die Anzeige zeigt die abgelehnte Änderung nicht mehr, und die übrigen wartenden werden weiter eingereicht", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}], {revision: 5})
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    const rejected = sync.nextSubmission()
+    sync.edit("b", [{retain: 4}, {insert: "?"}])
+    assert.deepEqual(texts(sync), ["Milch!", "Brot?"])
+
+    sync.rejected({id: rejected.id, reason: "deleted_item"})
+
+    assert.deepEqual(texts(sync), ["Milch", "Brot?"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-2",
+      process: PROCESS,
+      revision: 5,
+      change: textChange("b", [{retain: 4}, {insert: "?"}]),
+    })
+  })
+  test("eine Ablehnung einer Einreichung, die ein voller Stand verworfen hat, lässt die neue Warteschlange unberührt", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    const discarded = sync.nextSubmission()
+
+    sync.load({process: PROCESS, revision: 3, state: {title: "", items: [{id: "a", text: "Brot"}]}})
+    sync.edit("a", [{retain: 4}, {insert: "?"}])
+
+    sync.rejected({id: discarded.id, reason: "deleted_item"})
+
+    assert.deepEqual(texts(sync), ["Brot?"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-2",
+      process: PROCESS,
+      revision: 3,
+      change: textChange("a", [{retain: 4}, {insert: "?"}]),
+    })
+  })
+})
+
+describe("Zusammenfassen", () => {
+  test("zusammenhängendes Tippen, das noch nicht unterwegs ist, wird zu einer Änderung", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    sync.edit("a", [{retain: 5}, {insert: " "}])
+    const first = sync.nextSubmission()
+    sync.edit("a", [{retain: 6}, {insert: "u"}])
+    sync.edit("a", [{retain: 7}, {insert: "n"}])
+    sync.edit("a", [{retain: 8}, {insert: "x"}])
+    sync.edit("a", [{retain: 8}, {delete: 1}, {insert: "d"}])
+
+    assert.deepEqual(texts(sync), ["Milch und"])
+
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+
+    const second = sync.nextSubmission()
+    assert.deepEqual(second.change, textChange("a", [{retain: 6}, {insert: "und"}]))
+
+    sync.accepted({revision: 2, id: second.id, change: second.change, sender: OWN})
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("eine Eingabe, die in der Anzeige nicht gilt, nimmt späteres Tippen nicht in ihre Ablehnung mit", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 1}, {insert: "\n"}])
+    sync.edit("a", [{retain: 2}, {insert: "c"}])
+
+    assert.deepEqual(texts(sync), ["abc"])
+
+    const invalid = sync.nextSubmission()
+    assert.deepEqual(invalid.change, textChange("a", [{retain: 1}, {insert: "\n"}]))
+    sync.rejected({id: invalid.id, reason: "line_break"})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 2}, {insert: "c"}]))
+    assert.deepEqual(texts(sync), ["abc"])
+  })
+
+  test("eine ungültige Eingabe nach gültigem Tippen am selben Ziel nimmt das Tippen nicht in ihre Ablehnung mit", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 2}, {insert: "c"}])
+    sync.edit("a", [{retain: 3}, {insert: "\n"}])
+
+    assert.deepEqual(texts(sync), ["abc"])
+
+    const valid = sync.nextSubmission()
+    assert.deepEqual(valid.change, textChange("a", [{retain: 2}, {insert: "c"}]))
+    sync.accepted({revision: 1, id: valid.id, change: valid.change, sender: OWN})
+
+    const invalid = sync.nextSubmission()
+    assert.deepEqual(invalid.change, textChange("a", [{retain: 3}, {insert: "\n"}]))
+    sync.rejected({id: invalid.id, reason: "line_break"})
+
+    assert.deepEqual(texts(sync), ["abc"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("Tippen an einem anderen Ziel beginnt eine neue Änderung", () => {
+    const sync = loaded([{id: "a", text: ""}], {title: "Liste"})
+
+    sync.edit("a", [{insert: "x"}])
+    sync.edit("title", [{retain: 5}, {insert: "!"}])
+    sync.edit("title", [{retain: 6}, {insert: "!"}])
+
+    const first = sync.nextSubmission()
+    assert.deepEqual(first.change, textChange("a", [{insert: "x"}]))
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange("title", [{retain: 5}, {insert: "!!"}]))
+  })
+})
+
+describe("eigener Cursor", () => {
+  const at = (target, position) => ({target, anchor: position, head: position})
+
+  test("steht nach einer eigenen Änderung dort, wo die Eingabe ihn hinsetzt", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 5))
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}], at("a", 6))
+
+    assert.deepEqual(sync.cursor(), at("a", 6))
+  })
+
+  test("rutscht mit, wenn eine fremde Änderung davor Text einfügt oder löscht", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select({target: "a", anchor: 3, head: 5})
+
+    sync.accepted({revision: 1, id: "o1", change: textChange("a", [{insert: "Kuh"}]), sender: OTHER})
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 6, head: 8})
+
+    sync.accepted({revision: 2, id: "o2", change: textChange("a", [{delete: 4}]), sender: OTHER})
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 2, head: 4})
+  })
+
+  test("eine fremde Einfügung genau an seiner Stelle schiebt ihn dahinter", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 2))
+
+    sync.accepted({revision: 1, id: "o1", change: textChange("a", [{retain: 2}, {insert: "xy"}]), sender: OTHER})
+
+    assert.deepEqual(sync.cursor(), at("a", 4))
+  })
+
+  test("bleibt bei fremden Änderungen an anderen Zielen stehen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    sync.select(at("a", 2))
+
+    sync.accepted({revision: 1, id: "o1", change: textChange("b", [{insert: "xy"}]), sender: OTHER})
+
+    assert.deepEqual(sync.cursor(), at("a", 2))
+  })
+
+  test("wird an der fremden Änderung in der Fassung nach den wartenden umgerechnet", () => {
+    const sync = loaded([{id: "a", text: "abc"}])
+    sync.edit("a", [{retain: 1}, {insert: "X"}], at("a", 2))
+
+    sync.accepted({revision: 1, id: "o1", change: textChange("a", [{retain: 1}, {insert: "Z"}]), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["aZXbc"])
+    assert.deepEqual(sync.cursor(), at("a", 3))
+  })
+
+  test("rutscht bei einer eigenen Änderung ohne mitgegebenen Cursor mit", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 5))
+
+    sync.edit("a", [{retain: 2}, {insert: "xy"}])
+
+    assert.deepEqual(sync.cursor(), at("a", 7))
+  })
+
+  test("ist leer, wenn ein voller Stand sein Ziel nicht mehr enthält oder als gelöscht führt", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+
+    sync.select(at("a", 2))
+    sync.load({process: PROCESS, revision: 1, state: {title: "", items: [{id: "b", text: "Brot"}]}})
+    assert.equal(sync.cursor(), null)
+
+    sync.select(at("b", 2))
+    sync.load({process: PROCESS, revision: 2, state: {title: "", items: [{id: "b", text: "Brot", deleted: true}]}})
+    assert.equal(sync.cursor(), null)
+  })
+
+  test("bleibt nach einer Ablehnung im Text, der danach noch angezeigt wird", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!!!"}], at("a", 8))
+
+    sync.rejected({id: sync.nextSubmission().id, reason: "deleted_item"})
+
+    assert.deepEqual(sync.cursor(), at("a", 5))
+  })
+})
+
+describe("voller Stand", () => {
+  test("wird übernommen und verwirft die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    sync.nextSubmission()
+    sync.edit("a", [{retain: 6}, {insert: "?"}])
+
+    sync.load({process: "p2", revision: 12, state: {title: "Neu", items: [{id: "a", text: "Brot"}]}})
+
+    assert.deepEqual(sync.view().title, "Neu")
+    assert.deepEqual(texts(sync), ["Brot"])
+    assert.equal(sync.nextSubmission(), null)
+
+    sync.edit("a", [{retain: 4}, {insert: "!"}])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-3",
+      process: "p2",
+      revision: 12,
+      change: textChange("a", [{retain: 4}, {insert: "!"}]),
+    })
+  })
+})
+
+describe("Strom", () => {
+  test("angenommene Änderungen gelten nur strikt in der Reihenfolge der Revisionen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}], {revision: 4})
+
+    assert.throws(() =>
+      sync.accepted({revision: 6, id: "o1", change: textChange("a", [{insert: "x"}]), sender: OTHER}),
+    )
+    assert.throws(() =>
+      sync.accepted({revision: 4, id: "o1", change: textChange("a", [{insert: "x"}]), sender: OTHER}),
+    )
+    assert.deepEqual(texts(sync), ["Milch"])
+  })
+
+  test("eine angenommene Änderung, die auf dem bestätigten Stand nicht gilt, wirft und lässt den Stand unverändert", () => {
+    const sync = loaded([{id: "a", text: "Milch"}], {revision: 4})
+
+    assert.throws(
+      () => sync.accepted({revision: 5, id: "o1", change: textChange("a", [{delete: 9}]), sender: OTHER}),
+      /Angenommene Änderung gilt nicht/,
+    )
+    assert.deepEqual(texts(sync), ["Milch"])
+
+    sync.accepted({revision: 5, id: "o2", change: textChange("a", [{insert: "x"}]), sender: OTHER})
+    assert.deepEqual(texts(sync), ["xMilch"])
+  })
+})

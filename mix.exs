@@ -113,7 +113,8 @@ defmodule Listic.MixProject do
         "deps.unlock --unused",
         "format --check-formatted",
         "credo --strict",
-        "test"
+        "test",
+        "cmd --cd assets node --test"
       ]
     ]
   end
