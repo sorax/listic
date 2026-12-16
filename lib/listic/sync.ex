@@ -9,7 +9,7 @@ defmodule Listic.Sync do
   ## Datenform der Änderungen
 
   Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Bisher gibt es
-  sechs Arten.
+  sieben Arten.
 
   „Text ändern“:
 
@@ -66,6 +66,18 @@ defmodule Listic.Sync do
   darunter wieder an seinem alten Platz. Das gilt nur, wenn der Eintrag
   selbst gelöscht wurde und keiner der Einträge über ihm als gelöscht gilt.
 
+  „Teilen“:
+
+      {"type": "split", "item": "a", "position": 5, "new_item": "<neue ID>"}
+
+  macht den Text des Eintrags `item` ab der Stelle `position` zu einem neuen
+  Eintrag mit der ID `new_item`, einer UUID in Kleinbuchstaben, die der
+  Absender erzeugt. Hat der geteilte Eintrag sichtbare Unter-Einträge, wird
+  der neue ihr erster, sonst sein nächstes Geschwister, direkt hinter ihm.
+  Der neue Eintrag ist nicht abgehakt; der geteilte behält seinen Haken. Die
+  Stelle liegt zwischen 0 und der Textlänge, beide eingeschlossen, gezählt in
+  UTF-16-Einheiten.
+
   Kennung, Prozess-Kennung und Revision gehören nicht zur Änderung selbst,
   sondern zu ihrem Einreichen beim Listen-Prozess.
   """
@@ -82,7 +94,8 @@ defmodule Listic.Sync do
   - `:malformed`: Die Änderung ist fehlerhaft aufgebaut.
   - `:unknown_item`: Ein genannter Eintrag existiert nicht.
   - `:deleted_item`: Ein genannter Eintrag gilt als gelöscht.
-  - `:length_mismatch`: Ein Delta reicht über das Textende hinaus.
+  - `:length_mismatch`: Ein Delta oder die Stelle eines Teilens reicht über das
+    Textende hinaus.
   - `:split_surrogate`: Eine Position durchschneidet ein Zeichen aus zwei UTF-16-Einheiten.
   - `:line_break`: Ein Text enthielte danach einen Zeilenumbruch.
   - `:nul_character`: Ein Text enthielte danach ein NUL-Zeichen, das Postgres
@@ -139,6 +152,14 @@ defmodule Listic.Sync do
       when map_size(change) == 3 and is_binary(item) and is_binary(replacement),
       do: uuid?(replacement)
 
+  def well_formed?(
+        %{"type" => "split", "item" => item, "position" => position, "new_item" => new_item} =
+          change
+      )
+      when map_size(change) == 4 and is_binary(item) and is_integer(position) and position >= 0 and
+             is_binary(new_item),
+      do: uuid?(new_item)
+
   def well_formed?(%{"type" => "restore", "item" => item} = change)
       when map_size(change) == 2 and is_binary(item),
       do: true
@@ -174,8 +195,54 @@ defmodule Listic.Sync do
       change["type"] == "check" -> apply_check(state, change)
       change["type"] == "delete" -> apply_delete(state, change)
       change["type"] == "restore" -> apply_restore(state, change)
+      change["type"] == "split" -> apply_split(state, change)
     end
   end
+
+  # Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
+  defp apply_split(state, %{"item" => item, "position" => position, "new_item" => new_item}) do
+    with :ok <- check_target(state, item),
+         :ok <- check_new_id(state, new_item),
+         {:ok, front, back} <- Text.split(state.items[item].text, position) do
+      {parent, predecessor} =
+        if State.visible_children?(state, item),
+          do: {item, nil},
+          else: {state.items[item].parent, item}
+
+      state =
+        state
+        |> State.insert_item(new_item, parent, predecessor)
+        |> State.put_text(item, front)
+        |> State.put_text(new_item, back)
+
+      cursors =
+        Map.new(state.cursors, fn {connection, cursor} ->
+          {connection, split_cursor(cursor, item, position, new_item)}
+        end)
+
+      {:ok, %{state | cursors: cursors}}
+    end
+  end
+
+  # Positionen hinter der Stelle wandern in den neuen Eintrag; eine genau an
+  # der Stelle bleibt am Ende des vorderen Teils. Liegen Anfang und Ende
+  # danach in verschiedenen Einträgen, fällt die Auswahl auf ihr Ende
+  # zusammen.
+  defp split_cursor(%{target: item} = cursor, item, position, new_item) do
+    {anchor_target, anchor} = split_position(cursor.anchor, item, position, new_item)
+    {head_target, head} = split_position(cursor.head, item, position, new_item)
+
+    if anchor_target == head_target,
+      do: %{target: head_target, anchor: anchor, head: head},
+      else: %{target: head_target, anchor: head, head: head}
+  end
+
+  defp split_cursor(cursor, _item, _position, _new_item), do: cursor
+
+  defp split_position(at, _item, position, new_item) when at > position,
+    do: {new_item, at - position}
+
+  defp split_position(at, item, _position, _new_item), do: {item, at}
 
   # Löschen leert die Cursor im gelöschten Zweig. Bleibt kein sichtbarer
   # Eintrag, entsteht der Ersatz-Eintrag; nur dann zählt, ob die Ersatz-ID

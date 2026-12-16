@@ -79,6 +79,29 @@ defmodule Listic.Sync.Text do
   defp low_surrogate?(_units), do: false
 
   @doc """
+  Trennt einen Text an einer Position in den Teil davor und den ab ihr.
+
+  Abgelehnt wird, wenn die Position hinter dem Textende liegt
+  (`:length_mismatch`) oder ein Zeichen aus zwei UTF-16-Einheiten
+  durchschneidet (`:split_surrogate`).
+  """
+  @spec split(String.t(), non_neg_integer()) ::
+          {:ok, String.t(), String.t()} | {:error, :length_mismatch | :split_surrogate}
+  def split(text, position) do
+    size = position * 2
+
+    case utf16(text) do
+      <<front::binary-size(^size), back::binary>> ->
+        if low_surrogate?(back),
+          do: {:error, :split_surrogate},
+          else: {:ok, from_utf16(front), from_utf16(back)}
+
+      _too_short ->
+        {:error, :length_mismatch}
+    end
+  end
+
+  @doc """
   Ob eine Position im Text liegt und kein Zeichen aus zwei UTF-16-Einheiten
   durchschneidet.
   """
@@ -139,4 +162,5 @@ defmodule Listic.Sync.Text do
   defp chop(reversed), do: reversed
 
   defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, :utf16)
+  defp from_utf16(units), do: :unicode.characters_to_binary(units, :utf16, :utf8)
 end

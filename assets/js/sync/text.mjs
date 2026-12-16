@@ -60,6 +60,17 @@ export function applyDelta(text, delta) {
   return {ok: true, text: result}
 }
 
+// Trennt einen Text an einer Position in den Teil davor und den ab ihr.
+// Ergibt `{ok: true, front, back}` oder `{ok: false, error}` mit
+// `length_mismatch`, wenn die Position hinter dem Textende liegt, und
+// `split_surrogate`, wenn sie ein Zeichen aus zwei UTF-16-Einheiten
+// durchschneidet.
+export function splitText(text, position) {
+  if (position > text.length) return {ok: false, error: "length_mismatch"}
+  if (isLowSurrogate(text.charCodeAt(position))) return {ok: false, error: "split_surrogate"}
+  return {ok: true, front: text.slice(0, position), back: text.slice(position)}
+}
+
 function isLowSurrogate(unit) {
   return unit >= 0xdc00 && unit <= 0xdfff
 }

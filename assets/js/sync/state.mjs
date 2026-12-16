@@ -122,6 +122,12 @@ export function insertItem(state, id, parent, after) {
   return {...state, items, children}
 }
 
+// Ob der Eintrag `id`, den es geben muss, sichtbare Unter-Einträge hat, also
+// solche, die nicht selbst gelöscht wurden.
+export function visibleChildren(state, id) {
+  return (state.children.get(id) ?? []).some((child) => !state.items.get(child).deleted)
+}
+
 // Versetzt den Eintrag `id` samt allem darunter unter `parent` (`null` für
 // die oberste Ebene): direkt hinter `after`, ohne Vorgänger (`null`) als
 // ersten. Der Vorgänger muss ein Unter-Eintrag von `parent` sein; ist er der

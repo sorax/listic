@@ -40,6 +40,14 @@
 //
 //     {"type": "restore", "item": "a"}
 //
+// und „Teilen“, das den Text des Eintrags `item` ab der Stelle `position` zu
+// einem neuen Eintrag mit der ID `new_item` macht, einer UUID in
+// Kleinbuchstaben. Hat der geteilte Eintrag sichtbare Unter-Einträge, wird
+// der neue ihr erster, sonst sein nächstes Geschwister. Der neue ist nicht
+// abgehakt; der geteilte behält seinen Haken:
+//
+//     {"type": "split", "item": "a", "position": 5, "new_item": "<neue ID>"}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
@@ -56,8 +64,16 @@ import {
   putText,
   selfAndAncestors,
   textOf,
+  visibleChildren,
 } from "./state.mjs"
-import {applyDelta, isPlainObject, transformDeltas, transformPosition, wellFormedDelta} from "./text.mjs"
+import {
+  applyDelta,
+  isPlainObject,
+  splitText,
+  transformDeltas,
+  transformPosition,
+  wellFormedDelta,
+} from "./text.mjs"
 
 // Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
 // messen. Nur richtig aufgebaute Änderungen dürfen in `transform`.
@@ -68,6 +84,7 @@ export function wellFormed(change) {
   if (change.type === "check") return wellFormedCheck(change)
   if (change.type === "delete") return wellFormedDelete(change)
   if (change.type === "restore") return wellFormedRestore(change)
+  if (change.type === "split") return wellFormedSplit(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -111,6 +128,17 @@ function wellFormedRestore(change) {
   return Object.keys(change).length === 2 && typeof change.item === "string"
 }
 
+function wellFormedSplit(change) {
+  return (
+    Object.keys(change).length === 4 &&
+    typeof change.item === "string" &&
+    Number.isSafeInteger(change.position) &&
+    change.position >= 0 &&
+    typeof change.new_item === "string" &&
+    UUID.test(change.new_item)
+  )
+}
+
 // Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
 function wellFormedPlacement(change) {
   const optionalId = (id) => id === null || typeof id === "string"
@@ -144,6 +172,7 @@ export function applyChange(state, change) {
   if (change.type === "check") return applyCheck(state, change)
   if (change.type === "delete") return applyDelete(state, change)
   if (change.type === "restore") return applyRestore(state, change)
+  if (change.type === "split") return applySplit(state, change)
 
   return applyText(state, change, checkTarget)
 }
@@ -236,6 +265,41 @@ function applyRestore(state, {item}) {
   if (entry.parent !== null && isDeleted(state, entry.parent)) return {ok: false, error: "deleted_item"}
 
   return {ok: true, state: putDeleted(state, item, false)}
+}
+
+// Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
+function applySplit(state, change) {
+  const {item, position, new_item: newItem} = change
+  const error = checkItem(state, item) || (state.items.has(newItem) ? "id_taken" : null)
+  if (error) return {ok: false, error}
+
+  const result = splitText(state.items.get(item).text, position)
+  if (!result.ok) return result
+
+  const [parent, after] = visibleChildren(state, item) ? [item, null] : [state.items.get(item).parent, item]
+  const split = putText(putText(insertItem(state, newItem, parent, after), item, result.front), newItem, result.back)
+
+  const cursors = {}
+  for (const [connection, cursor] of Object.entries(split.cursors)) {
+    cursors[connection] = splitCursor(cursor, change)
+  }
+
+  return {ok: true, state: {...split, cursors}}
+}
+
+// Positionen hinter der Stelle wandern in den neuen Eintrag; eine genau an
+// der Stelle bleibt am Ende des vorderen Teils. Liegen Anfang und Ende danach
+// in verschiedenen Einträgen, fällt die Auswahl auf ihr Ende zusammen.
+function splitCursor(cursor, {item, position, new_item: newItem}) {
+  if (cursor.target !== item) return cursor
+
+  const place = (at) => (at > position ? [newItem, at - position] : [item, at])
+  const [anchorTarget, anchor] = place(cursor.anchor)
+  const [headTarget, head] = place(cursor.head)
+
+  return anchorTarget === headTarget
+    ? {target: headTarget, anchor, head}
+    : {target: headTarget, anchor: head, head}
 }
 
 function clearCursorsInBranch(state, item) {
