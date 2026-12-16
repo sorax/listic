@@ -175,6 +175,136 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
     end)
   end
 
+  test "die Antwort auf das Beitreten nennt alle Verbindungen samt Bearbeiter und Cursor",
+       %{conn: conn, outline: outline, bob: bob, item: item} do
+    report_cursor(bob, 0, %{target: item, anchor: 0, head: 0})
+    carol = connect(outline.id, @carol)
+    report_cursor(carol, 0, %{target: :title, anchor: 0, head: 0})
+    # Bob hat beide Meldungen verarbeitet, wenn ihn Carols Cursor erreicht.
+    assert {:joined, _carol} = next_event(bob)
+    assert {:cursor, _carol} = next_event(bob)
+
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> with_view(fn view ->
+      render_hook(view, "join", %{})
+
+      Phoenix.LiveViewTest.assert_reply(view, %{
+        "connection" => page,
+        "connections" => connections
+      })
+
+      assert Enum.sort_by(connections, & &1["editor"]["name"]) == [
+               %{
+                 "id" => bob.joined.connection,
+                 "editor" => %{"id" => "e-bob", "name" => "Bob", "color" => "#2563eb"},
+                 "cursor" => %{"target" => item, "anchor" => 0, "head" => 0}
+               },
+               %{
+                 "id" => carol.joined.connection,
+                 "editor" => %{"id" => "e-carol", "name" => "Carol", "color" => "#16a34a"},
+                 "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0}
+               },
+               %{
+                 "id" => page,
+                 "editor" =>
+                   connections |> Enum.find(&(&1["id"] == page)) |> Map.fetch!("editor"),
+                 "cursor" => nil
+               }
+             ]
+    end)
+  end
+
+  test "ein gemeldeter Cursor geht an die anderen Verbindungen, ein fremder kommt aus dem Strom",
+       %{conn: conn, outline: outline, bob: bob, item: item} do
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> with_view(fn view ->
+      process = join(view)
+      assert {:joined, %{id: page}} = next_event(bob)
+
+      render_hook(view, "cursor", %{
+        "process" => process,
+        "revision" => 0,
+        "cursor" => %{"target" => item, "anchor" => 0, "head" => 0}
+      })
+
+      assert next_event(bob) ==
+               {:cursor, %{connection: page, cursor: %{target: item, anchor: 0, head: 0}}}
+
+      render_hook(view, "cursor", %{
+        "process" => process,
+        "revision" => 0,
+        "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0}
+      })
+
+      assert next_event(bob) ==
+               {:cursor, %{connection: page, cursor: %{target: :title, anchor: 0, head: 0}}}
+
+      render_hook(view, "cursor", %{"process" => process, "revision" => 0, "cursor" => nil})
+      assert next_event(bob) == {:cursor, %{connection: page, cursor: nil}}
+
+      report_cursor(bob, 0, %{target: :title, anchor: 0, head: 0})
+
+      assert next_push(view) == %{
+               "type" => "cursor",
+               "connection" => bob.joined.connection,
+               "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0}
+             }
+
+      report_cursor(bob, 0, nil)
+
+      assert next_push(view) == %{
+               "type" => "cursor",
+               "connection" => bob.joined.connection,
+               "cursor" => nil
+             }
+    end)
+  end
+
+  test "ein fehlerhaft aufgebauter Cursor wird verworfen und bringt die Seite nicht zum Absturz",
+       %{conn: conn, outline: outline, bob: bob, item: item} do
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> with_view(fn view ->
+      process = join(view)
+      assert {:joined, %{id: page}} = next_event(bob)
+
+      for cursor <- [
+            "kaputt",
+            %{"target" => item},
+            %{"target" => item, "anchor" => "0", "head" => 0}
+          ] do
+        render_hook(view, "cursor", %{"process" => process, "revision" => 0, "cursor" => cursor})
+      end
+
+      render_hook(view, "cursor", %{
+        "process" => process,
+        "revision" => 0,
+        "cursor" => %{"target" => item, "anchor" => 0, "head" => 0}
+      })
+
+      assert {:cursor, %{connection: ^page, cursor: %{target: ^item}}} = next_event(bob)
+    end)
+  end
+
+  test "eine Cursor-Meldung mit fremder Prozess-Kennung ergibt „veraltet“ im Strom",
+       %{conn: conn, outline: outline} do
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> with_view(fn view ->
+      join(view)
+
+      render_hook(view, "cursor", %{
+        "process" => Ecto.UUID.generate(),
+        "revision" => 0,
+        "cursor" => nil
+      })
+
+      assert next_push(view) == %{"type" => "stale"}
+    end)
+  end
+
   # Das nächste Ereignis, das die LiveView an den Hook schickt.
   defp next_push(%{proxy: {ref, _topic, _pid}}) do
     assert_receive {^ref, {:push_event, "stream", payload}}

@@ -10,16 +10,20 @@ defmodule ListicWeb.OutlineLive.Show do
   ## Ereignisse des Hooks
 
   - `"join"`: tritt der Liste bei. Die Antwort nennt `connection`,
-    `process`, `revision` und den vollen Stand `state` in seiner JSON-Form
+    `process`, `revision`, alle Verbindungen `connections` mit `id`,
+    `editor` und `cursor` und den vollen Stand `state` in seiner JSON-Form
     (`Listic.Sync.State.to_wire/1`).
   - `"submit"`: reicht eine Änderung mit `id`, `process`, `revision` und
     `change` ein. Es gibt keine Antwort; das Ergebnis kommt im Strom.
+  - `"cursor"`: meldet den eigenen Cursor mit `process`, `revision` und
+    `cursor` (`{"target", "anchor", "head"}` oder `null`). Es gibt keine
+    Antwort.
 
   ## Ereignisse an den Hook
 
   Jede Nachricht des Stroms geht als Ereignis `"stream"` an den Hook, in der
   Reihenfolge, in der der Listen-Prozess sie verarbeitet hat. `"type"` ist
-  `"accepted"`, `"rejected"`, `"stale"`, `"joined"` oder `"left"`; die
+  `"accepted"`, `"rejected"`, `"stale"`, `"cursor"`, `"joined"` oder `"left"`; die
   übrigen Angaben entsprechen denen des Stroms, mit Zeichenketten als
   Schlüsseln.
 
@@ -66,6 +70,7 @@ defmodule ListicWeb.OutlineLive.Show do
       "connection" => joined.connection,
       "process" => joined.process,
       "revision" => joined.revision,
+      "connections" => Enum.map(joined.connections, &connection_to_wire/1),
       "state" => State.to_wire(joined.state)
     }
 
@@ -84,6 +89,16 @@ defmodule ListicWeb.OutlineLive.Show do
       process: params["process"],
       revision: params["revision"],
       change: params["change"]
+    })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("cursor", params, %{assigns: %{server: server}} = socket) do
+    OutlineServer.report_cursor(server, %{
+      process: params["process"],
+      revision: params["revision"],
+      cursor: cursor_from_wire(params["cursor"])
     })
 
     {:noreply, socket}
@@ -158,18 +173,35 @@ defmodule ListicWeb.OutlineLive.Show do
 
   defp event_to_wire(:stale), do: %{"type" => "stale"}
 
-  defp event_to_wire({:joined, connection}) do
+  defp event_to_wire({:cursor, cursor}) do
     %{
-      "type" => "joined",
-      "connection" => %{
-        "id" => connection.id,
-        "editor" => editor_to_wire(connection.editor),
-        "cursor" => cursor_to_wire(connection.cursor)
-      }
+      "type" => "cursor",
+      "connection" => cursor.connection,
+      "cursor" => cursor_to_wire(cursor.cursor)
     }
   end
 
+  defp event_to_wire({:joined, connection}),
+    do: %{"type" => "joined", "connection" => connection_to_wire(connection)}
+
   defp event_to_wire({:left, left}), do: %{"type" => "left", "id" => left.id}
+
+  defp connection_to_wire(connection) do
+    %{
+      "id" => connection.id,
+      "editor" => editor_to_wire(connection.editor),
+      "cursor" => cursor_to_wire(connection.cursor)
+    }
+  end
+
+  # Was nicht die Form eines Cursors hat, geht unverändert weiter; der
+  # Listen-Prozess verwirft es als fehlerhaft aufgebaut.
+  defp cursor_from_wire(%{"target" => target, "anchor" => anchor, "head" => head} = cursor)
+       when map_size(cursor) == 3 and is_binary(target) do
+    %{target: State.target_from_wire(target), anchor: anchor, head: head}
+  end
+
+  defp cursor_from_wire(cursor), do: cursor
 
   defp cursor_to_wire(nil), do: nil
 
