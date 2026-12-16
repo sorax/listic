@@ -12,12 +12,14 @@
 // Enter, ↑ und ↓ liest er und reicht sie an `keys.mjs`, das entscheidet, ob
 // ein Eintrag entsteht oder wohin der Cursor wechselt. In einem umgebrochenen
 // Eintrag wandern ↑ und ↓ erst durch dessen Zeilen; das übernimmt der
-// Browser.
+// Browser. Ebenso entscheidet `keys.mjs`, wohin Tab, Shift+Tab, Alt+↑ und
+// Alt+↓ einen Eintrag verschieben. Tab trägt den Fokus nie aus der Liste.
 //
 // Ändert sich die Struktur, lässt er die Elemente bestehender Einträge
 // stehen und fügt nur hinzu, entfernt oder versetzt, was sich geändert hat.
 // So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
-// Zeicheneingabe in den übrigen Einträgen erhalten.
+// Zeicheneingabe in den übrigen Einträgen erhalten. Versetzt er den Eintrag
+// mit dem Fokus, setzt er Fokus und eigenen Cursor danach wieder hinein.
 //
 // Mit der LiveView spricht er über vier Ereignisse: `join` tritt bei und
 // bekommt den vollen Stand als Antwort, `submit` reicht die nächste
@@ -27,7 +29,7 @@
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
-import {enterAction, neighborTarget} from "./keys.mjs"
+import {enterAction, moveAction, neighborTarget} from "./keys.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
@@ -54,6 +56,9 @@ export const Outline = {
     this.structure = null
     // Das Ziel, in dem gerade eine zusammengesetzte Zeicheneingabe läuft.
     this.composing = null
+    // Ob gerade Elemente versetzt werden; der Fokus, den sie dabei verlieren,
+    // ist keine Auswahl des Bearbeiters.
+    this.reconciling = false
     this.overlay = createOverlay()
 
     this.handleEvent("stream", (event) => this.receive(event))
@@ -102,13 +107,23 @@ export const Outline = {
 
       const ready = this.composing === null
       const plain = !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+      const onlyAlt = event.altKey && !(event.shiftKey || event.ctrlKey || event.metaKey)
+      const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
 
       // Enter erzeugt nie einen Zeilenumbruch; nur ohne Zusatztaste tut es
       // etwas.
       if (event.key === "Enter") {
         event.preventDefault()
         if (plain && ready) this.enter()
-      } else if (plain && ready && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      } else if (event.key === "Tab" && !(event.altKey || event.ctrlKey || event.metaKey)) {
+        // Tab bleibt in der Liste, auch wo es nichts verschiebt.
+        event.preventDefault()
+        if (ready) this.move(event.shiftKey ? "outdent" : "indent")
+      } else if (onlyAlt && vertical && targetOf(event.target) !== TITLE) {
+        // Der Cursor bleibt, wo er ist, auch ohne Nachbarn.
+        event.preventDefault()
+        if (ready) this.move(event.key === "ArrowUp" ? "up" : "down")
+      } else if (plain && ready && vertical) {
         this.arrow(event, event.key === "ArrowUp" ? -1 : 1)
       }
     })
@@ -168,6 +183,22 @@ export const Outline = {
     this.submit()
   },
 
+  // Tab, Shift+Tab, Alt+↑ und Alt+↓: verschiebt den Eintrag, wie
+  // `moveAction` es sagt. Der Eintrag behält den Fokus, und der Cursor steht
+  // an derselben Textstelle.
+  move(kind) {
+    if (!this.connection.joined) return
+
+    this.readSelection()
+    const action = moveAction(this.sync.view(), this.sync.cursor(), kind)
+    if (!action) return
+
+    this.sync.move(action)
+    this.render()
+    this.focusCursor()
+    this.submit()
+  },
+
   // ↑ und ↓: Steht der Cursor in der ersten oder letzten Zeile seines Ziels,
   // wechselt er in das Ziel darüber oder darunter, an dieselbe waagerechte
   // Stelle. Sonst und mit einer Auswahl bewegt ihn der Browser, auch durch
@@ -206,6 +237,7 @@ export const Outline = {
   },
 
   selectionChanged() {
+    if (this.reconciling) return
     if (this.connection.joined && this.readSelection()) this.submit()
   },
 
@@ -352,7 +384,27 @@ export const Outline = {
   // Texte neuer Elemente trägt `render` ein.
   reconcile(view) {
     const focused = targetOf(document.activeElement)
+    this.reconciling = true
 
+    try {
+      this.placeAll(view)
+    } finally {
+      this.reconciling = false
+    }
+
+    // Ein versetztes Element verliert Fokus und Auswahl; beides kommt zurück
+    // an den eigenen Cursor. Ändert sich zugleich der Text, setzt `render`
+    // den Cursor erneut, sobald der Text im Element steht.
+    const element = focused === null ? null : this.elements.get(focused)
+
+    if (element && document.activeElement !== element) {
+      element.focus()
+      const cursor = this.sync.cursor()
+      if (cursor?.target === focused) placeCursor(element, cursor)
+    }
+  },
+
+  placeAll(view) {
     if (!this.elements.has(TITLE)) {
       const title = this.editable(TITLE, "h1", [
         "text-3xl font-semibold tracking-tight",
@@ -376,11 +428,6 @@ export const Outline = {
       // Zeicheneingabe; ihr `compositionend` erreicht den Bereich nicht mehr.
       if (this.composing === target) this.composing = null
     }
-
-    // Ein versetztes Element verliert den Fokus; den Cursor setzt `render`,
-    // sobald der Text im Element steht.
-    const element = focused === null ? null : this.elements.get(focused)
-    if (element && document.activeElement !== element) element.focus()
   },
 
   // Bringt die Listenpunkte in `list` in die Reihenfolge der sichtbaren
