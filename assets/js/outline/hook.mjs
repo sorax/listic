@@ -384,15 +384,21 @@ export const Outline = {
   },
 
   // Bringt die Listenpunkte in `list` in die Reihenfolge der sichtbaren
-  // Einträge `items` und trägt deren IDs in `visible` ein.
+  // Einträge `items` und trägt deren IDs in `visible` ein. Erst verschwinden
+  // die Listenpunkte, die nicht mehr hierher gehören; danach bleibt jeder
+  // übrige an seinem Platz, wenn sich davor nichts geändert hat, und nur neue
+  // und tatsächlich versetzte werden eingehängt.
   placeItems(list, items, visible) {
     const wanted = items.filter((item) => !item.deleted).map((item) => this.entry(item, visible))
+    const kept = new Set(wanted)
+
+    for (const child of [...list.children]) {
+      if (!kept.has(child)) child.remove()
+    }
 
     wanted.forEach((entry, index) => {
       if (list.children[index] !== entry) list.insertBefore(entry, list.children[index] ?? null)
     })
-
-    while (list.children.length > wanted.length) list.lastElementChild.remove()
   },
 
   // Der Listenpunkt eines Eintrags samt seinen sichtbaren Unter-Einträgen;
