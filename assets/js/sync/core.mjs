@@ -3,28 +3,57 @@
 // `Listic.Sync` auf dem Server. Reines JavaScript ohne DOM.
 //
 // Eine Änderung hat dieselbe JSON-Form wie im Sync-Kern. Bisher gibt es die
-// Art „Text ändern“:
+// Arten „Text ändern“:
 //
 //     {"type": "text",
 //      "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}
 //
+// und „Anlegen“, ein leerer Eintrag direkt hinter dem Vorgänger `after`
+// unter dem Elternteil `parent`; ohne Vorgänger (`null`) als erster unter dem
+// Elternteil, ohne Elternteil (`null`) auf oberster Ebene. Die neue ID ist
+// eine UUID in Kleinbuchstaben:
+//
+//     {"type": "create", "item": "<neue ID>", "parent": "a", "after": "b"}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
-// `split_surrogate`, `line_break`, `nul_character`.
+// `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
+// `not_a_child`.
 
-import {TITLE, isDeleted, putText, textOf} from "./state.mjs"
+import {TITLE, insertItem, isDeleted, putText, textOf} from "./state.mjs"
 import {applyDelta, isPlainObject, transformDeltas, transformPosition, wellFormedDelta} from "./text.mjs"
 
 // Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
 // messen. Nur richtig aufgebaute Änderungen dürfen in `transform`.
 export function wellFormed(change) {
-  if (!isPlainObject(change) || Object.keys(change).length !== 2) return false
+  if (!isPlainObject(change)) return false
+  if (change.type === "create") return wellFormedCreate(change)
+
+  if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
     return false
   }
 
   const targets = new Set(change.edits.map((edit) => edit?.target))
   return change.edits.every(wellFormedEdit) && targets.size === change.edits.length
+}
+
+// Eine UUID in Kleinbuchstaben, wie sie `crypto.randomUUID()` und die
+// Datenbank liefern.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+function wellFormedCreate(change) {
+  const optionalId = (id) => id === null || typeof id === "string"
+
+  return (
+    Object.keys(change).length === 4 &&
+    typeof change.item === "string" &&
+    UUID.test(change.item) &&
+    "parent" in change &&
+    optionalId(change.parent) &&
+    "after" in change &&
+    optionalId(change.after)
+  )
 }
 
 function wellFormedEdit(edit) {
@@ -41,6 +70,7 @@ function wellFormedEdit(edit) {
 // bleibt unverändert.
 export function applyChange(state, change) {
   if (!wellFormed(change)) return {ok: false, error: "malformed"}
+  if (change.type === "create") return applyCreate(state, change)
 
   let current = state
 
@@ -57,16 +87,38 @@ export function applyChange(state, change) {
   return {ok: true, state: current}
 }
 
+// Anlegen lässt alle Cursor unverändert.
+function applyCreate(state, {item, parent, after}) {
+  if (state.items.has(item)) return {ok: false, error: "id_taken"}
+
+  const error = (parent !== null && checkItem(state, parent)) || (after !== null && checkItem(state, after))
+  if (error) return {ok: false, error}
+
+  if (after !== null && state.items.get(after).parent !== parent) {
+    return {ok: false, error: "not_a_child"}
+  }
+
+  return {ok: true, state: insertItem(state, item, parent, after)}
+}
+
 function checkTarget(state, target) {
-  if (target === TITLE) return null
-  if (!state.items.has(target)) return "unknown_item"
-  if (isDeleted(state, target)) return "deleted_item"
+  return target === TITLE ? null : checkItem(state, target)
+}
+
+// Der Eintrag existiert und gilt nicht als gelöscht; der Titel ist kein
+// Eintrag.
+function checkItem(state, id) {
+  if (!state.items.has(id)) return "unknown_item"
+  if (isDeleted(state, id)) return "deleted_item"
   return null
 }
 
-// Rechnet eine Auswahl an den Paaren einer Text-Änderung um. Eine Auswahl
-// ohne Paar an ihrem Ziel bleibt, wie sie ist.
+// Rechnet eine Auswahl an einer richtig aufgebauten Änderung um. Eine
+// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen lässt sie
+// unverändert.
 export function transformCursor(cursor, change) {
+  if (change.type === "create") return cursor
+
   const edit = change.edits.find(({target}) => target === cursor.target)
   if (!edit) return cursor
 
@@ -93,7 +145,12 @@ function transformCursors(state, target, delta) {
 // Fassungen zurück: die frühere so, wie sie nach der späteren aussähe, und
 // die spätere so, dass sie nach der früheren gilt. Nachziehen lehnt nie ab;
 // beide Änderungen müssen richtig aufgebaut sein (`wellFormed`).
+//
+// Strukturänderungen nennen IDs; ob sie gelten, entscheidet das Anwenden auf
+// dem aktuellen Stand. Jedes Paar außer Text an Text bleibt unverändert.
 export function transform(earlier, later) {
+  if (earlier.type !== "text" || later.type !== "text") return [earlier, later]
+
   const earlierDeltas = new Map(earlier.edits.map(({target, delta}) => [target, delta]))
   const laterDeltas = new Map(later.edits.map(({target, delta}) => [target, delta]))
 

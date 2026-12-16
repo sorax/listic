@@ -257,6 +257,186 @@
       "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
       "change": {"type": "text", "edits": [{"target": "a", "delta": [], "extra": 1}]},
       "rejected": "malformed"
+    },
+    {
+      "name": "Anlegen legt einen leeren Eintrag direkt hinter den Vorgänger",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "b", "text": "Brot"}]}
+    },
+    {
+      "name": "Anlegen hinter dem letzten Eintrag hängt den neuen ans Ende",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "b"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "00000000-0000-4000-8000-000000000001", "text": ""}]}
+    },
+    {
+      "name": "Anlegen ohne Vorgänger legt den neuen als ersten unter das Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "b", "text": "unten"}]}]}
+    },
+    {
+      "name": "Anlegen ohne Vorgänger und ohne Elternteil legt den neuen als ersten auf oberste Ebene",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": null},
+      "expected": {"title": "", "items": [{"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "a", "text": "Milch"}]}
+    },
+    {
+      "name": "Anlegen unter einem Eintrag ohne Unter-Einträge macht den neuen zu seinem ersten",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben"}, {"id": "b", "text": "daneben"}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": null},
+      "expected": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "00000000-0000-4000-8000-000000000001", "text": ""}]}, {"id": "b", "text": "daneben"}]}
+    },
+    {
+      "name": "Anlegen hinter einem Unter-Eintrag bleibt unter demselben Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "eins"}, {"id": "c", "text": "zwei"}]}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": "b"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "eins"}, {"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "c", "text": "zwei"}]}]}
+    },
+    {
+      "name": "Anlegen setzt den neuen direkt hinter den Vorgänger, auch vor gelöschte Geschwister",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "x", "text": "weg", "deleted": true}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "x", "text": "weg", "deleted": true}, {"id": "b", "text": "Brot"}]}
+    },
+    {
+      "name": "Anlegen ohne Vorgänger setzt den neuen auch vor gelöschte erste Geschwister",
+      "state": {"title": "", "items": [{"id": "x", "text": "weg", "deleted": true}, {"id": "a", "text": "Milch"}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": null},
+      "expected": {"title": "", "items": [{"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "x", "text": "weg", "deleted": true}, {"id": "a", "text": "Milch"}]}
+    },
+    {
+      "name": "Anlegen lässt alle Cursor unverändert",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}, "c2": {"target": "b", "anchor": 0, "head": 4}, "c3": {"target": "title", "anchor": 2, "head": 2}}},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-000000000001", "text": ""}, {"id": "b", "text": "Brot"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}, "c2": {"target": "b", "anchor": 0, "head": 4}, "c3": {"target": "title", "anchor": 2, "head": 2}}}
+    },
+    {
+      "name": "Abgelehnt: Die neue ID ist schon vergeben",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-0000000000aa", "parent": null, "after": "a"},
+      "rejected": "id_taken"
+    },
+    {
+      "name": "Abgelehnt: Die neue ID gehört einem gelöschten Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-0000000000bb", "parent": null, "after": "a"},
+      "rejected": "id_taken"
+    },
+    {
+      "name": "Abgelehnt: Das Elternteil existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "fehlt", "after": null},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Das Elternteil ist selbst gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "x", "after": null},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem Elternteil ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "y", "after": null},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel ist kein Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "title", "after": null},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel ist kein Vorgänger",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "title"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "fehlt"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "x"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger steht unter einem gelöschten Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "x", "after": "y"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger steht unter einem anderen Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "b"},
+      "rejected": "not_a_child"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger steht auf oberster Ebene, das Elternteil ist ein Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": "00000000-0000-4000-8000-0000000000aa"},
+      "rejected": "not_a_child"
+    },
+    {
+      "name": "Abgelehnt: Der Vorgänger ist das Elternteil selbst",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": "a"},
+      "rejected": "not_a_child"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die neue ID ist keine UUID",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "neu", "parent": null, "after": "a"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die neue ID ist eine UUID in Großbuchstaben",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-0000000000AB", "parent": null, "after": "a"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Anlegen ohne Elternteil-Schlüssel",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "after": "a"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Anlegen ohne Vorgänger-Schlüssel",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Elternteil ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": 1, "after": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Vorgänger ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": ["a"]},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: neue ID fehlt",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "parent": null, "after": "a"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Anlegen",
+      "state": {"title": "", "items": [{"id": "a", "text": "oben", "children": [{"id": "b", "text": "unten"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "00000000-0000-4000-8000-0000000000aa", "text": "vergeben"}, {"id": "00000000-0000-4000-8000-0000000000bb", "text": "fort", "deleted": true}]},
+      "change": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a", "text": "x"},
+      "rejected": "malformed"
     }
   ],
   "transform": [
@@ -347,6 +527,30 @@
       "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"retain": 1}, {"insert": "X"}]}]},
       "first": "b",
       "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}]}]}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "X"}, {"delete": 1}]}]}}
+    },
+    {
+      "name": "Anlegen an Text bleibt unverändert: Anlegen früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Anlegen an Text bleibt unverändert: Text früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Anlegen an Anlegen hinter verschiedenen Vorgängern bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000002", "parent": "b", "after": null},
+      "first": "a",
+      "expected": {"a": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "a"}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000002", "parent": "b", "after": null}}
     }
   ]
 }
