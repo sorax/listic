@@ -13,6 +13,15 @@ defmodule ListicWeb.OutlineLive.ShowTest do
     |> assert_has("#outlines a", text: "Einkauf")
   end
 
+  test "überlässt den Baum dem Hook und zeichnet ihn nicht vor", %{conn: conn} do
+    outline = Listic.Outlines.create_outline!()
+
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> assert_has("#outline[phx-hook='Outline'][phx-update='ignore']")
+    |> refute_has("#outline *")
+  end
+
   test "zeigt eine Liste ohne Titel als „Ohne Titel“ im Seitentitel", %{conn: conn} do
     outline = Ash.Seed.seed!(Outline, %{title: ""})
 
