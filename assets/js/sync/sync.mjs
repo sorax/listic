@@ -15,8 +15,11 @@
 // Umkehrung; zusammenhängendes Tippen im selben Ziel ohne Pause von mehr als
 // einer Sekunde und ohne Cursorsprung bleibt ein Schritt. Rückgängig und
 // Wiederholen reichen die Änderungen eines Schritts als gewöhnliche neue ein,
-// und deren Umkehrung wird der Gegenschritt. Fremde Änderungen werden durch
-// beide Stapel nachgezogen; ein voller Stand leert den Verlauf.
+// und deren Umkehrung wird der Gegenschritt; lehnt der Server eine davon ab,
+// gehen die übrigen nicht mehr hinaus, und der Gegenschritt enthält nur das
+// Angenommene. Fremde Änderungen werden durch beide Stapel nachgezogen, und
+// ein Schritt, der eine fremde Änderung überschreiben würde, entfällt; ein
+// voller Stand leert den Verlauf.
 //
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
@@ -75,8 +78,8 @@ export class Sync {
   // Der Verlauf: die rückgängig machbaren und die wiederholbaren Schritte,
   // der jüngste zuletzt. Ein Schritt `{changes, owners}` hält die Änderungen,
   // die Rückgängig oder Wiederholen der Reihe nach einreicht, und je Änderung
-  // die Kennung der wartenden eigenen Änderung, deren Umkehrung sie ist, oder
-  // `null`. Ein Tipp-Schritt, dessen Tippen in mehreren Einreichungen
+  // die Kennung der eigenen Änderung, deren Umkehrung sie ist, auch einer aus
+  // Rückgängig oder Wiederholen. Ein Tipp-Schritt, dessen Tippen in mehreren Einreichungen
   // hinausgeht, hält je Einreichung eine Änderung. Der jüngste Schritt ist
   // auf dem angezeigten Stand formuliert, jeder ältere auf dem Stand, den der
   // nächstjüngere hinterlässt.
@@ -308,7 +311,8 @@ export class Sync {
   //
   // Die fremde Änderung geht danach in der Fassung, die nach allen wartenden
   // gilt, getrennt durch die rückgängig machbaren und die wiederholbaren
-  // Schritte, jeweils vom jüngsten zum ältesten.
+  // Schritte, jeweils vom jüngsten zum ältesten. Ein Schritt, der sie
+  // überschreiben würde, entfällt (`#passThroughHistory`).
   //
   // Löscht eine fremde Änderung den Zweig mit dem eigenen Cursor, entsteht
   // ein Lösch-Hinweis mit dem Namen des Absenders `sender` (`{connection,
