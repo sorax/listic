@@ -447,6 +447,10 @@ export class Sync {
   // wiederhergestellt, gilt das spätere Tippen ohne das abgelehnte. Text, der
   // zu der Änderung nicht passt, etwa eine abgelehnte Eingabe mit
   // Zeilenumbruch, galt nie; dann bleibt alles, wie es ist.
+  //
+  // Ein Paar an einem Eintrag, den der bestätigte Stand nicht kennt, etwa
+  // aus einem abgelehnten eigenen Teilen, entfällt mit seinem Eintrag; die
+  // übrigen Paare werden trotzdem zurückgenommen.
   #withdraw(change) {
     if (change.type !== "text") return
 
@@ -454,9 +458,12 @@ export class Sync {
 
     for (const {target, delta} of change.edits) {
       const text = textOf(this.#confirmed, target)
-      if (text === undefined || !applyDelta(text, delta).ok) return
+      if (text === undefined) continue
+      if (!applyDelta(text, delta).ok) return
       edits.push({target, delta: invertDelta(delta, text)})
     }
+
+    if (edits.length === 0) return
 
     let inverse = {type: "text", edits}
 

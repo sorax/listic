@@ -40,6 +40,12 @@ function texts(sync) {
   return sync.view().items.map((item) => item.text)
 }
 
+// Die Texte der sichtbaren Einträge in der Reihenfolge der Anzeige.
+function visibleTexts(sync) {
+  const walk = (items) => items.filter((item) => !item.deleted).flatMap((item) => [item.text, ...walk(item.children)])
+  return walk(sync.view().items)
+}
+
 function visibleIds(items) {
   return items.filter((item) => !item.deleted).flatMap((item) => [item.id, ...visibleIds(item.children)])
 }
@@ -366,6 +372,36 @@ describe("Teilen", () => {
     assert.deepEqual(split.change, splitChange("a", 5, item))
     sync.accepted({revision: 3, id: split.id, change: split.change, sender: OWN})
     assert.deepEqual(sync.nextSubmission().change, textChange(item, [{retain: 9}, {insert: "!"}]))
+  })
+
+  test("wird Tippen abgelehnt, weil es auch einen Eintrag aus einem abgelehnten Teilen nennt, gilt späteres Teilen ohne dieses Tippen", () => {
+    const sync = loaded([{id: "x", text: "abcdef"}, {id: "b", text: "Käse"}])
+    const item = sync.split({item: "x", position: 1})
+    const split = sync.nextSubmission()
+    sync.edit(item, [{insert: "P"}], {target: item, anchor: 1, head: 1})
+    sync.edit(item, [{retain: 3}, {insert: "Q"}], {target: item, anchor: 4, head: 4})
+    // Enter zwischen „d“ und „ef“.
+    const last = sync.split({item, position: 5})
+
+    // Ein anderer teilt dahinter, dann löscht jemand den geteilten Eintrag;
+    // das eigene Tippen liegt danach in beiden Teilen.
+    const foreign = uuid(99)
+    sync.accepted({revision: 1, id: "other-1", change: splitChange("x", 2, foreign), sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: {type: "delete", item: "x", replacement: uuid(98)}, sender: OTHER})
+    sync.rejected({id: split.id, reason: "deleted_item"})
+
+    const typing = sync.nextSubmission()
+    assert.deepEqual(typing.change, {
+      type: "text",
+      edits: [
+        {target: item, delta: [{insert: "P"}]},
+        {target: foreign, delta: [{retain: 1}, {insert: "Q"}]},
+      ],
+    })
+    sync.rejected({id: typing.id, reason: "unknown_item"})
+
+    assert.deepEqual(sync.nextSubmission().change, splitChange(foreign, 2, last))
+    assert.deepEqual(visibleTexts(sync), ["cd", "ef", "Käse"])
   })
 
   test("ein abgelehntes Teilen springt zurück, und Tippen im neuen Eintrag verschwindet aus der Anzeige", () => {
