@@ -1,9 +1,9 @@
-// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑ und Alt+↓ auf der Listen-Seite
-// tun, ohne DOM. Der Hook liest die Tasten und reicht das Ergebnis an das
-// Sync-Modul oder setzt den Cursor; entschieden wird hier, am angezeigten
-// Stand in JSON-Form. Wie
-// überall zählen nur sichtbare, also nicht gelöschte Einträge als
-// Unter-Einträge, Geschwister, Vorgänger und Nachbarn.
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓ und Strg/Cmd+Enter auf der
+// Listen-Seite tun, ohne DOM. Der Hook liest die Tasten und reicht das
+// Ergebnis an das Sync-Modul oder setzt den Cursor; entschieden wird hier, am
+// angezeigten Stand in JSON-Form. Wie überall zählen nur sichtbare, also
+// nicht gelöschte Einträge als Unter-Einträge, Geschwister, Vorgänger und
+// Nachbarn.
 
 const TITLE = "title"
 
@@ -86,6 +86,17 @@ export function moveAction(view, cursor, kind) {
     default:
       return null
   }
+}
+
+// Was Strg/Cmd+Enter am eigenen Cursor tut, als `{item, value}` für
+// `Sync#check`, oder `null`, wenn es nichts tut: Es hakt den Eintrag des
+// Cursors ab oder entfernt seinen Haken, auch mit einer Auswahl; `value` ist
+// der umgekehrte Wert dessen, was die Anzeige zeigt. Im Titel tut es nichts.
+export function checkAction(view, cursor) {
+  if (!cursor || cursor.target === TITLE) return null
+
+  const entry = visibleEntries(view).find(({item}) => item.id === cursor.target)
+  return entry ? {item: entry.item.id, value: !entry.item.checked} : null
 }
 
 // Das Ziel, in das ↑ (`direction` -1) oder ↓ (1) wechselt: der sichtbare

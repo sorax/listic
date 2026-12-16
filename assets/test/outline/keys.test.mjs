@@ -1,11 +1,12 @@
-// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑ und Alt+↓ tun: angezeigter Stand
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓ und Strg/Cmd+Enter tun:
+// angezeigter Stand
 // und eigener Cursor hinein, die Aktion für das Sync-Modul oder das Ziel des
 // Wechsels heraus.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
-import {enterAction, moveAction, neighborTarget} from "../../js/outline/keys.mjs"
+import {checkAction, enterAction, moveAction, neighborTarget} from "../../js/outline/keys.mjs"
 
 function item(id, text, children = [], deleted = false) {
   return {id, text, checked: false, deleted, children}
@@ -205,5 +206,33 @@ describe("moveAction", () => {
       assert.equal(moveAction(tree, null, kind), null)
       assert.equal(moveAction(tree, at("x", 0), kind), null)
     }
+  })
+})
+
+describe("checkAction", () => {
+  test("hakt den Eintrag des Cursors ab, auch mit einer Auswahl", () => {
+    assert.deepEqual(checkAction(flat, at("b", 2)), {item: "b", value: true})
+    assert.deepEqual(checkAction(flat, {target: "a", anchor: 1, head: 4}), {item: "a", value: true})
+  })
+
+  test("entfernt den Haken eines abgehakten Eintrags", () => {
+    const checked = view([{...item("a", "Milch"), checked: true}])
+
+    assert.deepEqual(checkAction(checked, at("a", 0)), {item: "a", value: false})
+  })
+
+  test("nimmt den Stand des Eintrags selbst, nicht den seines Elternteils", () => {
+    const nested = view([{...item("a", "oben", [item("b", "unten")]), checked: true}])
+
+    assert.deepEqual(checkAction(nested, at("b", 0)), {item: "b", value: true})
+  })
+
+  test("im Titel, ohne Cursor und in einem Eintrag, den die Anzeige nicht zeigt, tut sie nichts", () => {
+    const deleted = view([item("a", "Milch", [], true), item("b", "Brot")])
+
+    assert.equal(checkAction(flat, at("title", 0)), null)
+    assert.equal(checkAction(flat, null), null)
+    assert.equal(checkAction(deleted, at("a", 0)), null)
+    assert.equal(checkAction(flat, at("q", 0)), null)
   })
 })
