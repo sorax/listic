@@ -18,8 +18,8 @@ defmodule Listic.OutlineServerPropertyTest do
 
   @observer %Editor{id: "e-dave", name: "Dave", color: "#9333ea"}
 
-  # Eine Text-Änderung, ein Anlegen, ein Verschieben oder ein Abhaken als
-  # Zufallszahlen;
+  # Eine Text-Änderung, ein Anlegen, ein Verschieben, ein Abhaken, ein
+  # Löschen oder ein Wiederherstellen als Zufallszahlen;
   # `build_change/2` macht daraus eine Änderung auf dem Stand ihrer Revision.
   # `lag` sagt, wie viele Revisionen sie hinter der aktuellen formuliert ist.
   # Text-Änderungen und Anlegen gelten auf diesem Stand. Ein Anlegen kommt
@@ -29,7 +29,9 @@ defmodule Listic.OutlineServerPropertyTest do
   # unter den sichtbaren Einträgen frei und kann deshalb einen Kreis schließen;
   # mit `stray` kommt der Vorgänger auch von einem anderen Elternteil.
   # Abhaken setzt einen sichtbaren Eintrag auf `value`, auch auf den Wert, den
-  # er schon hat.
+  # er schon hat. Löschen trifft einen sichtbaren Eintrag mit frischer
+  # Ersatz-ID. Wiederherstellen trifft einen selbst gelöschten Eintrag, auch
+  # einen unter einem gelöschten, und ohne solchen einen beliebigen.
   defp edit do
     fixed_map(%{
       kind:
@@ -37,7 +39,9 @@ defmodule Listic.OutlineServerPropertyTest do
           {3, constant(:text)},
           {1, constant(:create)},
           {2, constant(:move)},
-          {1, constant(:check)}
+          {1, constant(:check)},
+          {2, constant(:delete)},
+          {1, constant(:restore)}
         ]),
       place: member_of([:after, :first_child, :first]),
       parent: non_negative_integer(),
@@ -69,7 +73,7 @@ defmodule Listic.OutlineServerPropertyTest do
   # Der Beobachter reicht nichts ein und meldet keinen Cursor; so enthält sein
   # Strom alles, was den Stand des Prozesses ändert, auch die Cursor aller
   # anderen Verbindungen.
-  property "zufällige Text-Änderungen, Anlegen, Verschieben, Abhaken und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
+  property "zufällige Text-Änderungen, Anlegen, Verschieben, Abhaken, Löschen, Wiederherstellen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items
@@ -123,7 +127,9 @@ defmodule Listic.OutlineServerPropertyTest do
                   Map.put(states, current, state)
               end
 
-            assert_valid_cursors(Map.fetch!(states, map_size(states) - 1))
+            current = Map.fetch!(states, map_size(states) - 1)
+            assert_valid_cursors(current)
+            assert visible_items(current) != []
             states
           end)
         end)
@@ -151,14 +157,15 @@ defmodule Listic.OutlineServerPropertyTest do
   # Die Antwort des Listen-Prozesses auf die Einreichung `id` im Strom der
   # Verbindung: angenommen oder abgelehnt. Abgelehnt wird nur ein
   # Verschieben oder ein Anlegen, dessen Platz eine andere Verschiebung
-  # verändert hat.
+  # verändert hat, eine Änderung an einem Eintrag, den inzwischen jemand
+  # gelöscht hat, und ein Wiederherstellen, das nicht oder nicht mehr gilt.
   defp answer(%{pid: pid}, id) do
     receive do
       {:stream, ^pid, {:accepted, %{id: ^id}}} ->
         :accepted
 
       {:stream, ^pid, {:rejected, %{id: ^id, reason: reason}}} ->
-        assert reason in [:cycle, :not_a_child]
+        assert reason in [:cycle, :not_a_child, :deleted_item, :not_deleted]
         :rejected
     after
       1_000 -> flunk("keine Antwort auf die Einreichung #{id}")
@@ -219,6 +226,16 @@ defmodule Listic.OutlineServerPropertyTest do
 
   defp build_change(state, %{kind: :check} = edit) do
     check_item(pick(visible_items(state), edit.target), edit.value)
+  end
+
+  defp build_change(state, %{kind: :delete} = edit) do
+    delete_item(pick(visible_items(state), edit.target))
+  end
+
+  defp build_change(state, %{kind: :restore} = edit) do
+    deleted = for {id, %{deleted: true}} <- state.items, do: id
+    candidates = if deleted == [], do: Map.keys(state.items), else: Enum.sort(deleted)
+    restore_item(pick(candidates, edit.target))
   end
 
   defp build_change(state, edit) do
