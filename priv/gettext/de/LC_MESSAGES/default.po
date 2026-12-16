@@ -48,6 +48,7 @@ msgstr "Noch keine Listen."
 msgid "Something went wrong!"
 msgstr "Etwas ist schiefgelaufen!"
 
+#: lib/listic_web/live/outline_live/show.ex:217
 #: lib/listic_web/live/outline_live/title.ex:10
 #, elixir-autogen, elixir-format
 msgid "Untitled"
@@ -63,12 +64,12 @@ msgstr "Keine Verbindung zum Internet"
 msgid "close"
 msgstr "Schließen"
 
-#: lib/listic_web/live/outline_live/show.ex:43
+#: lib/listic_web/live/outline_live/show.ex:185
 #, elixir-autogen, elixir-format
 msgid "Back to overview"
 msgstr "Zur Übersicht"
 
-#: lib/listic_web/live/outline_live/show.ex:24
+#: lib/listic_web/live/outline_live/show.ex:48
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
 msgstr "Diese Liste gibt es nicht."
@@ -87,3 +88,8 @@ msgstr "Der Name darf nicht leer sein."
 #, elixir-autogen, elixir-format
 msgid "Your name"
 msgstr "Dein Name"
+
+#: lib/listic_web/live/outline_live/show.ex:191
+#, elixir-autogen, elixir-format
+msgid "Editors of this list"
+msgstr "Bearbeiter dieser Liste"

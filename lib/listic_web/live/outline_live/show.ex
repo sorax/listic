@@ -22,6 +22,14 @@ defmodule ListicWeb.OutlineLive.Show do
   `"accepted"`, `"rejected"`, `"stale"`, `"joined"` oder `"left"`; die
   übrigen Angaben entsprechen denen des Stroms, mit Zeichenketten als
   Schlüsseln.
+
+  ## Bearbeiter der Liste
+
+  Oben zeichnet die LiveView, nicht der Hook, alle Bearbeiter der Liste mit
+  Name und Farbe, den eigenen eingeschlossen. Sie kennt die Verbindungen aus
+  der Antwort auf das Beitreten und aus „gekommen“ und „gegangen“ im Strom.
+  Ein Bearbeiter erscheint einmal, auch mit mehreren Verbindungen, und
+  verschwindet erst mit seiner letzten.
   """
   use ListicWeb, :live_view
 
@@ -37,7 +45,9 @@ defmodule ListicWeb.OutlineLive.Show do
         {:ok,
          socket
          |> assign(:page_title, Title.display(outline))
-         |> assign(:outline, outline)}
+         |> assign(:outline, outline)
+         |> assign(:connections, %{})
+         |> stream(:editors, [])}
 
       # Unknown and malformed IDs both end up here; other errors crash.
       {:error, %Ash.Error.Invalid{}} ->
@@ -59,7 +69,13 @@ defmodule ListicWeb.OutlineLive.Show do
       "state" => State.to_wire(joined.state)
     }
 
-    {:reply, reply, assign(socket, :server, joined.server)}
+    connections = Map.new(joined.connections, &{&1.id, &1.editor})
+
+    {:reply, reply,
+     socket
+     |> assign(:server, joined.server)
+     |> assign(:connections, connections)
+     |> stream(:editors, editors(connections, socket.assigns.current_editor), reset: true)}
   end
 
   def handle_event("submit", params, %{assigns: %{server: server}} = socket) do
@@ -73,12 +89,46 @@ defmodule ListicWeb.OutlineLive.Show do
     {:noreply, socket}
   end
 
+  # Jeder Bearbeiter einmal, der eigene vorn.
+  defp editors(connections, current_editor) do
+    connections
+    |> Map.values()
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.sort_by(&(&1.id != current_editor.id))
+  end
+
   # Der Strom des Listen-Prozesses geht in unveränderter Reihenfolge an den
   # Hook.
   @impl true
   def handle_info({OutlineServer, _outline_id, event}, socket) do
-    {:noreply, push_event(socket, "stream", event_to_wire(event))}
+    {:noreply,
+     socket
+     |> track_connections(event)
+     |> push_event("stream", event_to_wire(event))}
   end
+
+  defp track_connections(socket, {:joined, connection}) do
+    socket
+    |> update(:connections, &Map.put(&1, connection.id, connection.editor))
+    |> stream_insert(:editors, connection.editor)
+  end
+
+  defp track_connections(socket, {:left, %{id: id}}) do
+    case Map.pop(socket.assigns.connections, id) do
+      {nil, _connections} ->
+        socket
+
+      {editor, connections} ->
+        socket = assign(socket, :connections, connections)
+
+        # Ein Bearbeiter verschwindet erst mit seiner letzten Verbindung.
+        if Enum.any?(Map.values(connections), &(&1.id == editor.id)),
+          do: socket,
+          else: stream_delete(socket, :editors, editor)
+    end
+  end
+
+  defp track_connections(socket, _event), do: socket
 
   defp event_to_wire({:accepted, accepted}) do
     %{
@@ -133,14 +183,38 @@ defmodule ListicWeb.OutlineLive.Show do
       current_editor={@current_editor}
       return_to={~p"/listen/#{@outline.id}"}
     >
-      <.link
-        id="back-to-overview"
-        navigate={~p"/"}
-        class="inline-flex items-center gap-1 text-sm text-zinc-500 transition hover:text-zinc-900 dark:hover:text-zinc-100"
-      >
-        <.icon name="hero-arrow-left-mini" class="size-4" />
-        {gettext("Back to overview")}
-      </.link>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <.link
+          id="back-to-overview"
+          navigate={~p"/"}
+          class="inline-flex items-center gap-1 text-sm text-zinc-500 transition hover:text-zinc-900 dark:hover:text-zinc-100"
+        >
+          <.icon name="hero-arrow-left-mini" class="size-4" />
+          {gettext("Back to overview")}
+        </.link>
+
+        <ul
+          id="editors"
+          phx-update="stream"
+          aria-label={gettext("Editors of this list")}
+          class="flex flex-wrap items-center justify-end gap-1.5"
+        >
+          <li
+            :for={{dom_id, editor} <- @streams.editors}
+            id={dom_id}
+            data-editor-id={editor.id}
+            data-color={editor.color}
+            class="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 py-0.5 pr-2.5 pl-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-200"
+          >
+            <span
+              class="size-2.5 shrink-0 rounded-full"
+              style={"background-color: #{editor.color}"}
+              aria-hidden="true"
+            />
+            {editor.name}
+          </li>
+        </ul>
+      </div>
 
       <div
         id="outline"

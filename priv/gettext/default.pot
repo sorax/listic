@@ -48,6 +48,7 @@ msgstr ""
 msgid "Something went wrong!"
 msgstr ""
 
+#: lib/listic_web/live/outline_live/show.ex:217
 #: lib/listic_web/live/outline_live/title.ex:10
 #, elixir-autogen, elixir-format
 msgid "Untitled"
@@ -63,12 +64,12 @@ msgstr ""
 msgid "close"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:43
+#: lib/listic_web/live/outline_live/show.ex:185
 #, elixir-autogen, elixir-format
 msgid "Back to overview"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:24
+#: lib/listic_web/live/outline_live/show.ex:48
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
 msgstr ""
@@ -86,4 +87,9 @@ msgstr ""
 #: lib/listic_web/components/layouts.ex:78
 #, elixir-autogen, elixir-format
 msgid "Your name"
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.ex:191
+#, elixir-autogen, elixir-format
+msgid "Editors of this list"
 msgstr ""
