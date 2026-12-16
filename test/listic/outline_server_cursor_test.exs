@@ -221,6 +221,38 @@ defmodule Listic.OutlineServerCursorTest do
                 %{connection: alice.joined.connection, cursor: cursor(item, 2, 2), revision: 3}}
     end
 
+    test "teilt jemand den Eintrag eines Cursors, wandert der Cursor hinter der Stelle in den neuen Eintrag, einer an der Stelle bleibt, und eine Auswahl über die Stelle fällt auf ihr Ende zusammen",
+         %{outline: outline, item: item, alice: alice, bob: bob} do
+      carol = connect(outline.id, @carol)
+      for connection <- [alice, bob], do: assert({:joined, _carol} = next_event(connection))
+
+      submit(bob, "b1", 0, insert(item, 0, "Milch und Brot"))
+
+      for connection <- [alice, bob, carol],
+          do: assert({:accepted, %{revision: 1}} = next_event(connection))
+
+      report_cursor(alice, 1, %{target: item, anchor: 8, head: 8})
+      report_cursor(carol, 1, %{target: item, anchor: 5, head: 5})
+      for _ <- 1..2, do: assert({:cursor, _cursor} = next_event(bob))
+
+      fresh = Ecto.UUID.generate()
+      submit(bob, "b2", 1, split_item(item, 5, fresh))
+      assert {:accepted, %{revision: 2}} = next_event(bob)
+
+      dave = connect(outline.id, %Editor{id: "e-dave", name: "Dave", color: "#9333ea"})
+      assert dave.joined.state.cursors[alice.joined.connection] == cursor(fresh, 3, 3)
+      assert dave.joined.state.cursors[carol.joined.connection] == cursor(item, 5, 5)
+      assert {:joined, _dave} = next_event(bob)
+
+      # Eine Auswahl über die Stelle, gemessen vor dem Teilen, wird
+      # nachgezogen und fällt auf ihr Ende im neuen Eintrag zusammen.
+      report_cursor(alice, 1, %{target: item, anchor: 2, head: 10})
+
+      assert next_event(bob) ==
+               {:cursor,
+                %{connection: alice.joined.connection, cursor: cursor(fresh, 5, 5), revision: 2}}
+    end
+
     test "geht eine Verbindung, ist ihr Cursor weg",
          %{outline: outline, item: item, alice: alice, bob: bob} do
       report_cursor(bob, 0, %{target: item, anchor: 0, head: 0})

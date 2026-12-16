@@ -82,8 +82,12 @@ describe("enterAction", () => {
     assert.deepEqual(enterAction(flat, {target: "title", anchor: 0, head: 5}), {focus: at("a", 0)})
   })
 
-  test("mitten im Text geschieht nichts", () => {
-    assert.equal(enterAction(flat, at("a", 2)), null)
+  test("mitten im Text teilt sie den Eintrag an der Cursorstelle", () => {
+    const nested = view([item("a", "oben", [item("b", "unten")])])
+
+    assert.deepEqual(enterAction(flat, at("a", 2)), {split: {item: "a", position: 2}})
+    assert.deepEqual(enterAction(nested, at("a", 2)), {split: {item: "a", position: 2}})
+    assert.deepEqual(enterAction(nested, at("b", 3)), {split: {item: "b", position: 3}})
   })
 
   test("mit einer Auswahl in einem Eintrag geschieht nichts", () => {
@@ -98,6 +102,12 @@ describe("enterAction", () => {
     const emoji = view([item("a", "Brot 🍞")])
 
     assert.deepEqual(enterAction(emoji, at("a", 7)), {create: {parent: null, after: "a", focus: true}})
+    assert.deepEqual(enterAction(emoji, at("a", 5)), {split: {item: "a", position: 5}})
+  })
+
+  test("mitten in einem Zeichen aus zwei UTF-16-Einheiten geschieht nichts", () => {
+    const emoji = view([item("a", "Brot 🍞")])
+
     assert.equal(enterAction(emoji, at("a", 6)), null)
   })
 })

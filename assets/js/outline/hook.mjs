@@ -10,7 +10,7 @@
 // weder markieren noch kopieren.
 //
 // Enter, ↑ und ↓ liest er und reicht sie an `keys.mjs`, das entscheidet, ob
-// ein Eintrag entsteht oder wohin der Cursor wechselt. In einem umgebrochenen
+// ein Eintrag entsteht oder geteilt wird oder wohin der Cursor wechselt. In einem umgebrochenen
 // Eintrag wandern ↑ und ↓ erst durch dessen Zeilen; das übernimmt der
 // Browser. Ebenso entscheidet `keys.mjs`, wohin Tab, Shift+Tab, Alt+↑ und
 // Alt+↓ einen Eintrag verschieben. Tab trägt den Fokus nie aus der Liste.
@@ -26,7 +26,8 @@
 // So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
 // Zeicheneingabe in den übrigen Einträgen erhalten. Versetzt er den Eintrag
 // mit dem Fokus, setzt er Fokus und eigenen Cursor danach wieder hinein.
-// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht hat,
+// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht hat, oder
+// versetzt ein fremdes Teilen den eigenen Cursor in den neuen Eintrag,
 // bekommt das Ziel des eigenen Cursors den Fokus, damit Weitertippen dort
 // landet.
 //
@@ -106,7 +107,21 @@ export const Outline = {
     if (!this.connection.receive(event)) return
 
     this.render()
+    this.followCursor()
     this.submit()
+  },
+
+  // Hat eine fremde Änderung den eigenen Cursor in ein anderes Ziel versetzt,
+  // etwa ein Teilen in den neuen Eintrag, folgt ihm der Fokus, damit
+  // Weitertippen dort landet. Während einer zusammengesetzten Zeicheneingabe
+  // bleibt der Fokus, wo er ist.
+  followCursor() {
+    const focused = targetOf(document.activeElement)
+    const cursor = this.sync.cursor()
+
+    if (focused !== null && cursor && cursor.target !== focused && this.composing === null) {
+      this.focusCursor()
+    }
   },
 
   submit() {
@@ -130,8 +145,8 @@ export const Outline = {
       const branch = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey
       const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
 
-      // Enter erzeugt nie einen Zeilenumbruch; ohne Zusatztaste legt es an
-      // oder springt, mit Strg oder Cmd hakt es ab.
+      // Enter erzeugt nie einen Zeilenumbruch; ohne Zusatztaste legt es an,
+      // teilt oder springt, mit Strg oder Cmd hakt es ab.
       if (event.key === "Enter") {
         event.preventDefault()
         if (plain && ready) this.enter()
@@ -213,8 +228,8 @@ export const Outline = {
     this.submit()
   },
 
-  // Enter: legt einen Eintrag an oder springt, wie `enterAction` es sagt,
-  // und setzt den Cursor dorthin, wo er danach steht.
+  // Enter: legt einen Eintrag an, teilt ihn oder springt, wie `enterAction`
+  // es sagt, und setzt den Cursor dorthin, wo er danach steht.
   enter() {
     if (!this.connection.joined) return
 
@@ -223,6 +238,7 @@ export const Outline = {
     if (!action) return
 
     if (action.create) this.sync.create(action.create)
+    if (action.split) this.sync.split(action.split)
     if (action.focus) this.sync.select(action.focus)
 
     this.render()

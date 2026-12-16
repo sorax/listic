@@ -40,6 +40,14 @@
 //
 //     {"type": "restore", "item": "a"}
 //
+// und „Teilen“, das den Text des Eintrags `item` ab der Stelle `position` zu
+// einem neuen Eintrag mit der ID `new_item` macht, einer UUID in
+// Kleinbuchstaben. Hat der geteilte Eintrag sichtbare Unter-Einträge, wird
+// der neue ihr erster, sonst sein nächstes Geschwister. Der neue ist nicht
+// abgehakt; der geteilte behält seinen Haken:
+//
+//     {"type": "split", "item": "a", "position": 5, "new_item": "<neue ID>"}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
@@ -56,8 +64,17 @@ import {
   putText,
   selfAndAncestors,
   textOf,
+  visibleChildren,
 } from "./state.mjs"
-import {applyDelta, isPlainObject, transformDeltas, transformPosition, wellFormedDelta} from "./text.mjs"
+import {
+  applyDelta,
+  isPlainObject,
+  splitDelta,
+  splitText,
+  transformDeltas,
+  transformPosition,
+  wellFormedDelta,
+} from "./text.mjs"
 
 // Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
 // messen. Nur richtig aufgebaute Änderungen dürfen in `transform`.
@@ -68,6 +85,7 @@ export function wellFormed(change) {
   if (change.type === "check") return wellFormedCheck(change)
   if (change.type === "delete") return wellFormedDelete(change)
   if (change.type === "restore") return wellFormedRestore(change)
+  if (change.type === "split") return wellFormedSplit(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -111,6 +129,17 @@ function wellFormedRestore(change) {
   return Object.keys(change).length === 2 && typeof change.item === "string"
 }
 
+function wellFormedSplit(change) {
+  return (
+    Object.keys(change).length === 4 &&
+    typeof change.item === "string" &&
+    Number.isSafeInteger(change.position) &&
+    change.position >= 0 &&
+    typeof change.new_item === "string" &&
+    UUID.test(change.new_item)
+  )
+}
+
 // Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
 function wellFormedPlacement(change) {
   const optionalId = (id) => id === null || typeof id === "string"
@@ -144,6 +173,7 @@ export function applyChange(state, change) {
   if (change.type === "check") return applyCheck(state, change)
   if (change.type === "delete") return applyDelete(state, change)
   if (change.type === "restore") return applyRestore(state, change)
+  if (change.type === "split") return applySplit(state, change)
 
   return applyText(state, change, checkTarget)
 }
@@ -156,6 +186,18 @@ export function applyChange(state, change) {
 // sein Ziel inzwischen gelöscht hat.
 export function applyTextToDeleted(state, change) {
   return applyText(state, change, (current, target) => (textOf(current, target) === undefined ? "unknown_item" : null))
+}
+
+// Wendet ein richtig aufgebautes Teilen auch an einem gelöschten Eintrag an,
+// aus demselben Grund wie `applyTextToDeleted`: Eingaben hinter dem Teilen,
+// etwa Tippen im neuen Eintrag, sind auf dem geteilten Stand formuliert. Der
+// neue Eintrag wird dabei der erste Unter-Eintrag des geteilten und ist so
+// mit ihm verborgen; wo er wirklich hinkommt, entscheidet das Anwenden, sobald
+// der Eintrag wieder sichtbar ist. Abgelehnt wird wie beim Teilen, nur nicht,
+// weil der Eintrag gelöscht ist.
+export function applySplitToDeleted(state, change) {
+  if (!state.items.has(change.item)) return {ok: false, error: "unknown_item"}
+  return splitAt(state, change, [change.item, null])
 }
 
 function applyText(state, change, check) {
@@ -238,6 +280,49 @@ function applyRestore(state, {item}) {
   return {ok: true, state: putDeleted(state, item, false)}
 }
 
+// Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
+function applySplit(state, change) {
+  const {item} = change
+  const error = checkItem(state, item)
+  if (error) return {ok: false, error}
+
+  return splitAt(state, change, visibleChildren(state, item) ? [item, null] : [state.items.get(item).parent, item])
+}
+
+// Teilt den Eintrag, den es geben muss, und setzt den neuen unter `parent`
+// direkt hinter `after`.
+function splitAt(state, change, [parent, after]) {
+  const {item, position, new_item: newItem} = change
+  if (state.items.has(newItem)) return {ok: false, error: "id_taken"}
+
+  const result = splitText(state.items.get(item).text, position)
+  if (!result.ok) return result
+
+  const split = putText(putText(insertItem(state, newItem, parent, after), item, result.front), newItem, result.back)
+
+  const cursors = {}
+  for (const [connection, cursor] of Object.entries(split.cursors)) {
+    cursors[connection] = splitCursor(cursor, change)
+  }
+
+  return {ok: true, state: {...split, cursors}}
+}
+
+// Positionen hinter der Stelle wandern in den neuen Eintrag; eine genau an
+// der Stelle bleibt am Ende des vorderen Teils. Liegen Anfang und Ende danach
+// in verschiedenen Einträgen, fällt die Auswahl auf ihr Ende zusammen.
+function splitCursor(cursor, {item, position, new_item: newItem}) {
+  if (cursor.target !== item) return cursor
+
+  const place = (at) => (at > position ? [newItem, at - position] : [item, at])
+  const [anchorTarget, anchor] = place(cursor.anchor)
+  const [headTarget, head] = place(cursor.head)
+
+  return anchorTarget === headTarget
+    ? {target: headTarget, anchor, head}
+    : {target: headTarget, anchor: head, head}
+}
+
 function clearCursorsInBranch(state, item) {
   const cursors = {}
 
@@ -270,12 +355,14 @@ function checkItem(state, id) {
 }
 
 // Rechnet eine Auswahl an einer richtig aufgebauten Änderung um; `state`
-// ist der Stand, auf den die Änderung angewendet wird. Löschen leert eine
+// ist der Stand, auf den die Änderung angewendet wird. Teilen versetzt
+// Positionen hinter der Stelle in den neuen Eintrag. Löschen leert eine
 // Auswahl im gelöschten Zweig (`null`). Eine Auswahl ohne Paar an ihrem Ziel
 // bleibt, wie sie ist; Anlegen, Verschieben, Abhaken und Wiederherstellen
 // lassen sie unverändert.
 export function transformCursor(cursor, change, state) {
   if (change.type === "delete") return inBranch(state, cursor, change.item) ? null : cursor
+  if (change.type === "split") return splitCursor(cursor, change)
   if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
@@ -305,11 +392,27 @@ function transformCursors(state, target, delta) {
 // die spätere so, dass sie nach der früheren gilt. Nachziehen lehnt nie ab;
 // beide Änderungen müssen richtig aufgebaut sein (`wellFormed`).
 //
+// Text an X und Teilen von X: Die Text-Änderung wird an der Stelle
+// aufgetrennt, die Stelle wird wie ein Cursor umgerechnet, unabhängig davon,
+// welche früher eingereiht ist. Teilen von X an Teilen von X: Das mit der
+// größeren Stelle zielt auf den neuen Eintrag des anderen, seine Stelle sinkt
+// um dessen Stelle; bei gleicher Stelle gilt das für das früher eingereihte.
+// Das andere bleibt unverändert.
+//
 // Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
-// Anwenden auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt
-// unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der später
-// eingereihten.
+// Anwenden auf dem aktuellen Stand. Jedes übrige Paar bleibt unverändert.
+// Haken zwei denselben Eintrag um, gilt so der Wert der später eingereihten.
 export function transform(earlier, later) {
+  if (earlier.type === "text" && later.type === "split") return [splitEdits(earlier, later), shiftSplit(later, earlier)]
+  if (earlier.type === "split" && later.type === "text") return [shiftSplit(earlier, later), splitEdits(later, earlier)]
+
+  if (earlier.type === "split" && later.type === "split") {
+    if (earlier.item !== later.item) return [earlier, later]
+    return earlier.position >= later.position
+      ? [splitBehind(earlier, later), later]
+      : [earlier, splitBehind(later, earlier)]
+  }
+
   if (earlier.type !== "text" || later.type !== "text") return [earlier, later]
 
   const earlierDeltas = new Map(earlier.edits.map(({target, delta}) => [target, delta]))
@@ -319,6 +422,41 @@ export function transform(earlier, later) {
     transformEdits(earlier, laterDeltas, (own, other) => transformDeltas(own, other)[0]),
     transformEdits(later, earlierDeltas, (own, other) => transformDeltas(other, own)[1]),
   ]
+}
+
+// Trennt das Paar am geteilten Eintrag an der Stelle: Was davor liegt,
+// bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen. Ein Teil ohne
+// Wirkung wird kein Paar, damit die Text-Änderung keinen Eintrag nennt, den
+// sie nicht ändert; wird dieser gelöscht, gilt sie so weiter. Bleibt kein Teil
+// mit Wirkung, bleibt das Paar am Eintrag. Trägt die Text-Änderung schon ein
+// Paar für den neuen Eintrag, ist auf dem gemeinsamen Stand eine der beiden
+// ungültig: Entweder gibt es den Eintrag dort, oder seine ID ist frei. Die
+// Text-Änderung bleibt dann unverändert, damit je Ziel höchstens ein Paar
+// steht.
+function splitEdits(text, {item, position, new_item: newItem}) {
+  if (text.edits.some(({target}) => target === newItem)) return text
+
+  const edits = text.edits.flatMap((edit) => {
+    if (edit.target !== item) return [edit]
+
+    const [front, back] = splitDelta(edit.delta, position)
+    if (back.length === 0) return [{...edit, delta: front}]
+    if (front.length === 0) return [{target: newItem, delta: back}]
+    return [{...edit, delta: front}, {target: newItem, delta: back}]
+  })
+
+  return {...text, edits}
+}
+
+function shiftSplit(split, text) {
+  const edit = text.edits.find(({target}) => target === split.item)
+  return edit ? {...split, position: transformPosition(split.position, edit.delta)} : split
+}
+
+// Das Teilen `split` zielt auf den neuen Eintrag von `other`, das an einer
+// Stelle davor teilt.
+function splitBehind(split, other) {
+  return {...split, item: other.new_item, position: split.position - other.position}
 }
 
 // Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am selben

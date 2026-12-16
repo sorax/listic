@@ -79,6 +79,29 @@ defmodule Listic.Sync.Text do
   defp low_surrogate?(_units), do: false
 
   @doc """
+  Trennt einen Text an einer Position in den Teil davor und den ab ihr.
+
+  Abgelehnt wird, wenn die Position hinter dem Textende liegt
+  (`:length_mismatch`) oder ein Zeichen aus zwei UTF-16-Einheiten
+  durchschneidet (`:split_surrogate`).
+  """
+  @spec split(String.t(), non_neg_integer()) ::
+          {:ok, String.t(), String.t()} | {:error, :length_mismatch | :split_surrogate}
+  def split(text, position) do
+    size = position * 2
+
+    case utf16(text) do
+      <<front::binary-size(^size), back::binary>> ->
+        if low_surrogate?(back),
+          do: {:error, :split_surrogate},
+          else: {:ok, from_utf16(front), from_utf16(back)}
+
+      _too_short ->
+        {:error, :length_mismatch}
+    end
+  end
+
+  @doc """
   Ob eine Position im Text liegt und kein Zeichen aus zwei UTF-16-Einheiten
   durchschneidet.
   """
@@ -117,6 +140,41 @@ defmodule Listic.Sync.Text do
      normalize(Delta.transform(earlier, later, true))}
   end
 
+  @doc """
+  Trennt ein Delta an einer Position des Texts, auf dem es gilt, in den Teil
+  davor und den dahinter, wie Teilen den Text trennt.
+
+  Der vordere Teil gilt auf dem Text bis zur Position, der hintere auf dem
+  Text ab ihr. Eine Einfügung genau an der Position gehört zum vorderen Teil;
+  ein `retain` oder `delete` über die Position hinweg wird aufgeteilt. Beide
+  Teile haben die Normalform von `quill-delta`, wie bei `transform/2`.
+  """
+  @spec split_delta(delta(), non_neg_integer()) :: {delta(), delta()}
+  def split_delta(delta, position) do
+    {front, back, _offset} =
+      delta
+      |> normalize()
+      |> Enum.reduce({[], [], 0}, fn op, acc -> split_op(op, acc, position) end)
+
+    {front |> Enum.reverse() |> normalize(), back |> Enum.reverse() |> normalize()}
+  end
+
+  defp split_op(%{"insert" => _} = op, {front, back, offset}, position) do
+    if offset <= position,
+      do: {[op | front], back, offset},
+      else: {front, [op | back], offset}
+  end
+
+  defp split_op(op, {front, back, offset}, position) do
+    [{kind, count}] = Map.to_list(op)
+    before = count |> min(position - offset) |> max(0)
+
+    {prepend(front, kind, before), prepend(back, kind, count - before), offset + count}
+  end
+
+  defp prepend(ops, _kind, 0), do: ops
+  defp prepend(ops, kind, count), do: [%{kind => count} | ops]
+
   # Baut das Delta Op für Op auf wie `push` und `chop` in `quill-delta`.
   # `delta` stellt ein Einfügen nach einem Löschen nicht um.
   defp normalize(delta) do
@@ -139,4 +197,5 @@ defmodule Listic.Sync.Text do
   defp chop(reversed), do: reversed
 
   defp utf16(text), do: :unicode.characters_to_binary(text, :utf8, :utf16)
+  defp from_utf16(units), do: :unicode.characters_to_binary(units, :utf16, :utf8)
 end

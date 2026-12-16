@@ -16,7 +16,14 @@
 // er mit einem erneuten Beitritt einen vollen Stand und übergibt ihn an
 // `load`.
 
-import {applyChange, applyTextToDeleted, transform, transformCursor, wellFormed} from "./core.mjs"
+import {
+  applyChange,
+  applySplitToDeleted,
+  applyTextToDeleted,
+  transform,
+  transformCursor,
+  wellFormed,
+} from "./core.mjs"
 import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
 import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 
@@ -127,6 +134,26 @@ export class Sync {
     return item
   }
 
+  // Teilt den Eintrag `item` an der Stelle `position`, gemessen am
+  // angezeigten Stand: Der Text ab der Stelle wird zu einem neuen Eintrag,
+  // dem ersten Unter-Eintrag, wenn der geteilte welche hat, sonst seinem
+  // nächsten Geschwister. Der eigene Cursor steht danach am Anfang des neuen
+  // Eintrags. Gibt die ID des neuen Eintrags zurück. Wirft einen `TypeError`,
+  // wenn die Änderung fehlerhaft aufgebaut ist. Wie bei `edit` entscheidet
+  // allein der Server, ob das Teilen gilt.
+  split({item, position}) {
+    const newItem = this.#newItemId()
+    const change = {type: "split", item, position, new_item: newItem}
+    if (!wellFormed(change)) throw new TypeError("Teilen ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#cursor = {target: newItem, anchor: 0, head: 0}
+    this.#cursorUnreported = true
+
+    this.#refresh()
+    return newItem
+  }
+
   // Verschiebt den Eintrag `item` samt allem darunter unter `parent` (`null`
   // für die oberste Ebene), direkt hinter den Vorgänger `after`, ohne
   // Vorgänger als ersten; alles gemessen am angezeigten Stand. Der eigene
@@ -210,13 +237,17 @@ export class Sync {
     this.#revision = revision
 
     // Löscht die fremde Änderung den Zweig mit dem eigenen Cursor, rückt
-    // dieser wie nach eigenem Löschen nach oben.
+    // dieser wie nach eigenem Löschen nach oben. Dazu zählt ein Cursor in
+    // einem Eintrag, den erst ein wartendes eigenes Teilen anlegt: Am
+    // gelöschten Eintrag teilt die Anzeige verborgen und hängt den neuen
+    // darunter (`#refresh`).
     const before = this.#display
     let deleted = null
 
     if (this.#queue[0]?.id === id) {
       this.#queue.shift()
       this.#inFlight = false
+      this.#refresh()
     } else {
       const after = this.#passThroughQueue(change)
 
@@ -224,9 +255,11 @@ export class Sync {
         this.#cursor = transformCursor(this.#cursor, after, before)
         if (this.#cursor === null) deleted = after.item
       }
-    }
 
-    this.#refresh()
+      const cursor = this.#cursor
+      this.#refresh()
+      if (cursor !== null && transformCursor(cursor, after, this.#display) === null) deleted = after.item
+    }
 
     if (deleted !== null) {
       this.#placeAfterDelete(before, deleted)
@@ -420,6 +453,10 @@ export class Sync {
   // wiederhergestellt, gilt das spätere Tippen ohne das abgelehnte. Text, der
   // zu der Änderung nicht passt, etwa eine abgelehnte Eingabe mit
   // Zeilenumbruch, galt nie; dann bleibt alles, wie es ist.
+  //
+  // Ein Paar an einem Eintrag, den der bestätigte Stand nicht kennt, etwa
+  // aus einem abgelehnten eigenen Teilen, entfällt mit seinem Eintrag; die
+  // übrigen Paare werden trotzdem zurückgenommen.
   #withdraw(change) {
     if (change.type !== "text") return
 
@@ -427,9 +464,12 @@ export class Sync {
 
     for (const {target, delta} of change.edits) {
       const text = textOf(this.#confirmed, target)
-      if (text === undefined || !applyDelta(text, delta).ok) return
+      if (text === undefined) continue
+      if (!applyDelta(text, delta).ok) return
       edits.push({target, delta: invertDelta(delta, text)})
     }
+
+    if (edits.length === 0) return
 
     let inverse = {type: "text", edits}
 
@@ -451,14 +491,17 @@ export class Sync {
   }
 
   // Tippen an einem Eintrag, den jemand inzwischen gelöscht hat, ändert in
-  // der Anzeige dessen verborgenen Text. So bleibt jede wartende Änderung auf
-  // dem Stand formuliert, den die Anzeige vor ihr zeigt, auch wenn der
-  // Eintrag danach wiederhergestellt oder das Tippen abgelehnt wird.
+  // der Anzeige dessen verborgenen Text, und Teilen teilt ihn verborgen. So
+  // bleibt jede wartende Änderung auf dem Stand formuliert, den die Anzeige
+  // vor ihr zeigt, auch wenn der Eintrag danach wiederhergestellt oder das
+  // Tippen abgelehnt wird.
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
       let result = applyChange(state, entry.change)
       if (!result.ok && result.error === "deleted_item" && entry.change.type === "text") {
         result = applyTextToDeleted(state, entry.change)
+      } else if (!result.ok && result.error === "deleted_item" && entry.change.type === "split") {
+        result = applySplitToDeleted(state, entry.change)
       }
 
       entry.applies = result.ok

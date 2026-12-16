@@ -248,6 +248,117 @@ defmodule Listic.OutlineServerTest do
       assert hd(via_alice.children[nil]) == item.id
     end
 
+    for {name, positions, texts} <- [
+          {"an verschiedenen Stellen", {9, 5}, ["Milch", " und", " Brot"]},
+          {"an derselben Stelle", {5, 5}, ["Milch", "", " und Brot"]}
+        ] do
+      @positions positions
+      @texts texts
+      test "teilen zwei Verbindungen auf derselben Revision denselben Eintrag #{name}, entstehen drei Einträge mit dem vollständigen Text überall gleich" do
+        outline = Outlines.create_outline!()
+        [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+        alice = connect(outline.id, @alice)
+        bob = connect(outline.id, @bob)
+        assert {:joined, _bob} = next_event(alice)
+
+        submit(alice, "a0", 0, insert(item.id, 0, "Milch und Brot"))
+        assert {:accepted, %{revision: 1}} = next_event(bob)
+
+        {from_alice, from_bob} = @positions
+        submit(alice, "a1", 1, split_item(item.id, from_alice, Ecto.UUID.generate()))
+        submit(bob, "b1", 1, split_item(item.id, from_bob, Ecto.UUID.generate()))
+
+        # Alice wendet alles aus ihrem Strom an, Bob alles ab Revision 2 auf
+        # den Stand, den er nach dem Tippen hatte.
+        typed = State.put_text(bob.joined.state, item.id, "Milch und Brot")
+
+        [via_alice, via_bob] =
+          for {connection, state, revisions} <- [
+                {alice, alice.joined.state, 1..3},
+                {bob, typed, 2..3}
+              ] do
+            Enum.reduce(revisions, state, fn revision, state ->
+              assert {:accepted, %{revision: ^revision, change: change}} = next_event(connection)
+              assert {:ok, state} = Sync.apply_change(state, change)
+              state
+            end)
+          end
+
+        assert via_alice == via_bob
+        assert via_alice == connect(outline.id, @carol).joined.state
+
+        texts = Enum.map(via_alice.children[nil], &via_alice.items[&1].text)
+        assert texts == @texts
+        assert Enum.join(texts) == "Milch und Brot"
+      end
+    end
+
+    test "tippt jemand im hinteren Teil, während ein anderer davor teilt, landet der Text im neuen Eintrag, mit einem Paar je Ziel" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "a0", 0, insert(item.id, 0, "Milch und Brot"))
+      for connection <- [alice, bob], do: assert({:accepted, _change} = next_event(connection))
+
+      fresh = Ecto.UUID.generate()
+      submit(alice, "a1", 1, split_item(item.id, 5, fresh))
+      assert {:accepted, %{revision: 2}} = next_event(bob)
+
+      # Bob kennt das Teilen noch nicht und tippt vorn und hinten.
+      submit(
+        bob,
+        "b1",
+        1,
+        text(item.id, [%{"insert" => "Frische "}, %{"retain" => 10}, %{"insert" => "dunkles "}])
+      )
+
+      assert {:accepted, %{revision: 3, change: transformed}} = next_event(bob)
+
+      # Das Paar wird am Teilen aufgetrennt: je Ziel genau eins.
+      assert transformed == %{
+               "type" => "text",
+               "edits" => [
+                 %{"target" => item.id, "delta" => [%{"insert" => "Frische "}]},
+                 %{"target" => fresh, "delta" => [%{"retain" => 5}, %{"insert" => "dunkles "}]}
+               ]
+             }
+
+      state = connect(outline.id, @carol).joined.state
+      assert [item.id, fresh] == state.children[nil]
+      assert state.items[item.id].text == "Frische Milch"
+      assert state.items[fresh].text == " und dunkles Brot"
+    end
+
+    test "löscht jemand den hinteren Teil gleich nach dem Teilen, gilt Tippen im vorderen Teil weiter" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      submit(alice, "a0", 0, insert(item.id, 0, "Milch und Brot"))
+      for connection <- [alice, bob], do: assert({:accepted, _change} = next_event(connection))
+
+      fresh = Ecto.UUID.generate()
+      submit(alice, "a1", 1, split_item(item.id, 5, fresh))
+      submit(alice, "a2", 2, delete_item(fresh))
+      assert {:accepted, %{revision: 2}} = next_event(bob)
+      assert {:accepted, %{revision: 3}} = next_event(bob)
+
+      # Bob kennt weder das Teilen noch das Löschen und tippt vorn.
+      submit(bob, "b1", 1, insert(item.id, 0, "Frische "))
+
+      assert {:accepted, %{revision: 4, change: transformed}} = next_event(bob)
+      assert transformed == insert(item.id, 0, "Frische ")
+
+      state = connect(outline.id, @carol).joined.state
+      assert state.items[item.id].text == "Frische Milch"
+      assert state.items[fresh].deleted
+    end
+
     test "verschieben zwei Verbindungen auf derselben Revision denselben Eintrag, gilt überall die später eingereihte Verschiebung" do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items

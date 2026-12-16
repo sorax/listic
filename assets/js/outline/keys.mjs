@@ -14,10 +14,14 @@ const TITLE = "title"
 //   als ersten Unter-Eintrag, wenn der Eintrag welche hat; der Cursor steht
 //   danach im neuen (`focus`). Am Textanfang eines Eintrags mit Text darüber;
 //   der Cursor bleibt beim Text.
+// - `{split: {item, position}}` teilt den Eintrag mitten im Text an der
+//   Cursorstelle (`Sync#split`); der Cursor steht danach am Anfang des neuen
+//   Eintrags.
 // - `{focus: cursor}` setzt den Cursor, ohne Änderung: im Titel, auch mit
 //   einer Auswahl, an den Anfang des ersten Eintrags.
 //
-// Mitten im Text und mit einer Auswahl in einem Eintrag tut Enter nichts.
+// Mit einer Auswahl in einem Eintrag und mitten in einem Zeichen aus zwei
+// UTF-16-Einheiten tut Enter nichts.
 export function enterAction(view, cursor) {
   if (!cursor) return null
 
@@ -42,8 +46,13 @@ export function enterAction(view, cursor) {
   }
 
   if (cursor.head === 0) return {create: {parent, after: previous, focus: false}}
+  if (isLowSurrogate(item.text.charCodeAt(cursor.head))) return null
 
-  return null
+  return {split: {item: item.id, position: cursor.head}}
+}
+
+function isLowSurrogate(unit) {
+  return unit >= 0xdc00 && unit <= 0xdfff
 }
 
 // Wohin ein Verschieben den Eintrag des eigenen Cursors setzt, als

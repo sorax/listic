@@ -5,7 +5,9 @@
 //   oder `rejected` (der Grund der Ablehnung).
 // - `transform`: `state`, die Änderungen `a` und `b`, `first` (die früher
 //   eingereihte) und `expected` mit beiden angepassten Fassungen. Zusätzlich
-//   müssen beide Wege vom Stand aus zum selben Stand führen.
+//   müssen beide Wege vom Stand aus zum selben Stand führen. Ein Fall ohne
+//   `state` prüft nur die Fassungen, für Änderungen, von denen auf jedem
+//   Stand eine nicht gilt.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
@@ -44,6 +46,7 @@ describe("Nachziehen", () => {
 
       assert.deepEqual(earlierAfter, example.expected[example.first])
       assert.deepEqual(laterAfter, example.expected[second])
+      if (!("state" in example)) return
 
       const state = fromWire(example.state)
       const viaEarlier = applyAll(state, [earlier, laterAfter])

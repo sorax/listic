@@ -209,6 +209,14 @@ defmodule Listic.Sync.State do
   end
 
   @doc """
+  Ob der Eintrag `id`, den es geben muss, sichtbare Unter-Einträge hat, also
+  solche, die nicht selbst gelöscht wurden.
+  """
+  @spec visible_children?(t(), item_id()) :: boolean()
+  def visible_children?(state, id),
+    do: state.children |> Map.get(id, []) |> Enum.any?(&(not state.items[&1].deleted))
+
+  @doc """
   Versetzt den Eintrag `id` samt allem darunter unter `parent` (`nil` für die
   oberste Ebene): direkt hinter `predecessor`, ohne Vorgänger (`nil`) als
   ersten. Der Vorgänger muss ein Unter-Eintrag von `parent` sein; ist er der

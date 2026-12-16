@@ -1,6 +1,6 @@
 // Zufallssimulation: mehrere Sync-Module und ein Server-Modell aus denselben
 // zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen, Anlegen,
-// Verschieben, auch ungültiges, Abhaken, Löschen und Wiederherstellen, auch
+// Teilen, Verschieben, auch ungültiges, Abhaken, Löschen und Wiederherstellen, auch
 // ungültiges), Einreichungen, Verarbeitung beim Server und Zustellungen sind
 // zufällig verzahnt; der Zufall hat einen festen Startwert
 // und kommt ohne weiteres Paket aus. Am Ende zeigt jedes Modul denselben
@@ -11,7 +11,8 @@
 // geht oder springt: Die Annahme der eigenen Änderung lässt die Anzeige
 // unverändert. Abgelehnt wird Tippen nur, wenn es auf keinem Stand gilt, und
 // nur diese eine Eingabe, ohne gültiges Tippen daneben, oder wenn es in
-// einem eigenen Eintrag steht, dessen Anlegen abgelehnt wurde; dasselbe gilt
+// einem eigenen Eintrag steht, dessen Anlegen oder Teilen abgelehnt wurde;
+// dasselbe gilt
 // für Abhaken. Anlegen und Verschieben dürfen scheitern, wenn eine andere
 // Verschiebung ihren Platz verändert hat oder sie einen Kreis schließen
 // würden. Jede Änderung darf scheitern, wenn ein Eintrag, den sie nennt, beim
@@ -167,6 +168,14 @@ class Client {
     else this.sync.create({parent: null, after: null, focus})
   }
 
+  // Ein Teilen wie aus dem Hook: ein sichtbarer Eintrag an einer
+  // Zeichengrenze, auch am Anfang oder Ende seines Texts.
+  split(rand) {
+    const view = fromWire(this.sync.view())
+    const item = rand.pick(visibleItems(view))
+    this.sync.split({item, position: rand.pick(codePointBoundaries(textOf(view, item)))})
+  }
+
   // Ein Verschieben: ein sichtbarer Eintrag unter ein zufälliges Elternteil,
   // hinter einen sichtbaren Unter-Eintrag davon oder als ersten. Das kann
   // einen Kreis schließen; selten kommt der Vorgänger auch von einem anderen
@@ -231,6 +240,7 @@ class Client {
       assert.equal(message.id, this.pending.id)
       this.assertRejectable(this.pending.change, message.reason, message.serverState)
       if (this.pending.change.type === "create") this.lost.add(this.pending.change.item)
+      if (this.pending.change.type === "split") this.lost.add(this.pending.change.new_item)
       this.pending = null
       this.sync.rejected(message)
       return
@@ -277,7 +287,7 @@ class Client {
 // Die Einträge, die eine Änderung nennt.
 function namedItems(change) {
   if (change.type === "text") return change.edits.map(({target}) => target)
-  if (change.type === "check" || change.type === "delete" || change.type === "restore") return [change.item]
+  if (["check", "delete", "restore", "split"].includes(change.type)) return [change.item]
   return [change.item, change.parent, change.after].filter((id) => id !== null)
 }
 
@@ -337,7 +347,7 @@ function simulate(seed) {
 
   for (let step = 0; step < STEPS; step++) {
     const client = rand.pick(clients)
-    const action = rand.int(13)
+    const action = rand.int(14)
 
     if (action < 2) client.type(rand)
     else if (action === 2) client.create(rand)
@@ -345,8 +355,9 @@ function simulate(seed) {
     else if (action === 4) client.check(rand)
     else if (action === 5) client.remove(rand)
     else if (action === 6) client.restore(rand)
-    else if (action < 9) client.send()
-    else if (action < 11) client.arrive()
+    else if (action === 7) client.split(rand)
+    else if (action < 10) client.send()
+    else if (action < 12) client.arrive()
     else client.receive()
 
     assertCursorInText(client)
@@ -389,6 +400,7 @@ describe("Zufallssimulation", () => {
         "der Server hat kein Verschieben angenommen",
       )
       for (const [type, name] of [
+        ["split", "Teilen"],
         ["check", "Abhaken"],
         ["delete", "Löschen"],
         ["restore", "Wiederherstellen"],

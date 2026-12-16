@@ -947,6 +947,186 @@
       "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
       "change": {"type": "restore", "item": "x", "replacement": "00000000-0000-4000-8000-0000000000e1"},
       "rejected": "malformed"
+    },
+    {
+      "name": "Teilen macht den Text ab der Stelle zu einem neuen Eintrag direkt dahinter",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}, {"id": "b", "text": "Käse"}]}
+    },
+    {
+      "name": "Teilen eines Eintrags mit Unter-Einträgen macht den neuen zu ihrem ersten",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot", "children": [{"id": "c", "text": "fettarm"}]}, {"id": "b", "text": "Käse"}]},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "children": [{"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}, {"id": "c", "text": "fettarm"}]}, {"id": "b", "text": "Käse"}]}
+    },
+    {
+      "name": "Teilen eines Eintrags, dessen erster Unter-Eintrag gelöscht ist, macht den neuen zum ersten Unter-Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot", "children": [{"id": "x", "text": "weg", "deleted": true}, {"id": "c", "text": "fettarm"}]}]},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "children": [{"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}, {"id": "x", "text": "weg", "deleted": true}, {"id": "c", "text": "fettarm"}]}]}
+    },
+    {
+      "name": "Teilen eines Eintrags, dessen Unter-Einträge alle gelöscht sind, macht den neuen zu seinem nächsten Geschwister",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot", "children": [{"id": "x", "text": "weg", "deleted": true}]}, {"id": "b", "text": "Käse"}]},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "children": [{"id": "x", "text": "weg", "deleted": true}]}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}, {"id": "b", "text": "Käse"}]}
+    },
+    {
+      "name": "Teilen setzt den neuen direkt hinter den geteilten, auch vor gelöschte Geschwister",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "x", "text": "weg", "deleted": true}, {"id": "b", "text": "Käse"}]},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}, {"id": "x", "text": "weg", "deleted": true}, {"id": "b", "text": "Käse"}]}
+    },
+    {
+      "name": "Teilen eines Unter-Eintrags bleibt unter demselben Elternteil",
+      "state": {"title": "", "items": [{"id": "a", "text": "Einkauf", "children": [{"id": "b", "text": "Milch und Brot"}, {"id": "c", "text": "Käse"}]}]},
+      "change": {"type": "split", "item": "b", "position": 9, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Einkauf", "children": [{"id": "b", "text": "Milch und"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " Brot"}, {"id": "c", "text": "Käse"}]}]}
+    },
+    {
+      "name": "Der neue Eintrag ist nicht abgehakt, der geteilte behält seinen Haken",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot", "checked": true}]},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": true}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot", "checked": false}]}
+    },
+    {
+      "name": "Teilen an Stelle 0 macht den ganzen Text zum neuen Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}], "cursors": {"c1": {"target": "a", "anchor": 0, "head": 0}, "c2": {"target": "a", "anchor": 3, "head": 3}}},
+      "change": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": ""}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": "Milch"}], "cursors": {"c1": {"target": "a", "anchor": 0, "head": 0}, "c2": {"target": "00000000-0000-4000-8000-0000000000f1", "anchor": 3, "head": 3}}}
+    },
+    {
+      "name": "Teilen am Textende legt einen leeren neuen Eintrag an",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}}},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": ""}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}}}
+    },
+    {
+      "name": "Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag; einer genau an der Stelle bleibt am Ende des vorderen Teils",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 7, "head": 7}, "c2": {"target": "a", "anchor": 5, "head": 5}, "c3": {"target": "a", "anchor": 2, "head": 2}, "c4": {"target": "title", "anchor": 3, "head": 3}, "c5": {"target": "b", "anchor": 4, "head": 4}}},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "00000000-0000-4000-8000-0000000000f1", "anchor": 2, "head": 2}, "c2": {"target": "a", "anchor": 5, "head": 5}, "c3": {"target": "a", "anchor": 2, "head": 2}, "c4": {"target": "title", "anchor": 3, "head": 3}, "c5": {"target": "b", "anchor": 4, "head": 4}}}
+    },
+    {
+      "name": "Teilen versetzt eine Auswahl hinter der Stelle ganz in den neuen Eintrag und lässt eine davor, wie sie ist",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}], "cursors": {"c1": {"target": "a", "anchor": 6, "head": 9}, "c2": {"target": "a", "anchor": 5, "head": 1}}},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}], "cursors": {"c1": {"target": "00000000-0000-4000-8000-0000000000f1", "anchor": 1, "head": 4}, "c2": {"target": "a", "anchor": 5, "head": 1}}}
+    },
+    {
+      "name": "Eine Auswahl über die Stelle hinweg fällt auf ihr Ende zusammen, in beiden Richtungen",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}], "cursors": {"c1": {"target": "a", "anchor": 2, "head": 8}, "c2": {"target": "a", "anchor": 8, "head": 2}}},
+      "change": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": " und Brot"}], "cursors": {"c1": {"target": "00000000-0000-4000-8000-0000000000f1", "anchor": 3, "head": 3}, "c2": {"target": "a", "anchor": 2, "head": 2}}}
+    },
+    {
+      "name": "Teilen zählt Zeichen aus zwei UTF-16-Einheiten doppelt",
+      "state": {"title": "", "items": [{"id": "a", "text": "😀b😀"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}}},
+      "change": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "😀"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": "b😀"}], "cursors": {"c1": {"target": "00000000-0000-4000-8000-0000000000f1", "anchor": 3, "head": 3}}}
+    },
+    {
+      "name": "Abgelehnt: Die Stelle liegt hinter dem Textende",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": 6, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "length_mismatch"
+    },
+    {
+      "name": "Abgelehnt: Die Stelle durchschneidet ein Zeichen aus zwei UTF-16-Einheiten",
+      "state": {"title": "", "items": [{"id": "a", "text": "a😀b"}]},
+      "change": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "split_surrogate"
+    },
+    {
+      "name": "Abgelehnt: Die neue ID beim Teilen ist schon vergeben",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": "Brot"}]},
+      "change": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "id_taken"
+    },
+    {
+      "name": "Abgelehnt: Die neue ID beim Teilen gehört einem gelöschten Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "00000000-0000-4000-8000-0000000000f1", "text": "Brot", "deleted": true}]},
+      "change": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "id_taken"
+    },
+    {
+      "name": "Abgelehnt: Der geteilte Eintrag existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "z", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der geteilte Eintrag ist selbst gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "x", "text": "weg", "deleted": true}]},
+      "change": {"type": "split", "item": "x", "position": 1, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem geteilten ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}]},
+      "change": {"type": "split", "item": "y", "position": 3, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel lässt sich nicht teilen",
+      "state": {"title": "Einkauf", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "title", "position": 3, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Stelle ist negativ",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": -1, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Stelle ist eine Kommazahl",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": 1.5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Stelle ist eine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": "1", "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Teilen ohne Stelle",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Teilen ohne neue ID",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": 1},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die neue ID beim Teilen ist keine UUID",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": 1, "new_item": "neu"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die neue ID beim Teilen ist eine UUID in Großbuchstaben",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": 1, "new_item": "00000000-0000-4000-8000-0000000000F1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der geteilte Eintrag ist null",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": null, "position": 1, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Teilen",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "split", "item": "a", "position": 1, "new_item": "00000000-0000-4000-8000-0000000000f1", "parent": null},
+      "rejected": "malformed"
     }
   ],
   "transform": [
@@ -1285,6 +1465,173 @@
       "b": {"type": "move", "item": "c", "parent": "a", "after": "b"},
       "first": "b",
       "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "move", "item": "c", "parent": "a", "after": "b"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: die Text-Änderung wird an der Stelle aufgetrennt, die Stelle wandert mit; Text früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 12, "head": 12}, "c2": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x"}, {"retain": 8}, {"insert": "y"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 5}, {"insert": "y"}]}]}, "b": {"type": "split", "item": "a", "position": 6, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: die Text-Änderung wird an der Stelle aufgetrennt, die Stelle wandert mit; Teilen früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 12, "head": 12}, "c2": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x"}, {"retain": 8}, {"insert": "y"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"insert": "x"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 5}, {"insert": "y"}]}]}, "b": {"type": "split", "item": "a", "position": 6, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: eine Einfügung genau an der Stelle gehört zum vorderen Teil",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 6, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: ein Löschen über die Stelle hinweg wird aufgeteilt",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 9, "head": 9}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"delete": 4}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"delete": 2}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"delete": 2}]}]}, "b": {"type": "split", "item": "a", "position": 3, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: nur das Paar am geteilten Eintrag wird aufgetrennt",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "a", "delta": [{"retain": 9}, {"insert": "!"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "title", "delta": [{"insert": "Meine "}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 4}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Teilen an Stelle 0 an Text: eine Einfügung am Anfang gehört zum vorderen Teil",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}], "cursors": {"c1": {"target": "a", "anchor": 0, "head": 0}, "c2": {"target": "a", "anchor": 3, "head": 3}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]},
+      "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]}, "b": {"type": "split", "item": "a", "position": 8, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Teilen an Stelle 0 an Text weiter hinten: die Text-Änderung zielt ganz auf den neuen Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 2}, {"delete": 1}]}]},
+      "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 2}, {"delete": 1}]}]}, "b": {"type": "split", "item": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an Teilen mit Zeichen aus zwei UTF-16-Einheiten",
+      "state": {"title": "", "items": [{"id": "a", "text": "😀b😀"}], "cursors": {"c1": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 3}, {"insert": "x"}]}]},
+      "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 1}, {"insert": "x"}]}]}, "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an Teilen mit Zeichen aus zwei UTF-16-Einheiten: ersetztes Zeichen vor der Stelle",
+      "state": {"title": "", "items": [{"id": "a", "text": "😀b😀"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 2}, {"insert": "🍞"}]}]},
+      "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "🍞"}, {"delete": 2}]}]}, "b": {"type": "split", "item": "a", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an einem anderen Eintrag bleibt an Teilen unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "a": {"type": "text", "edits": [{"target": "b", "delta": [{"retain": 4}, {"insert": "!"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "b", "delta": [{"retain": 4}, {"insert": "!"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: Tippen nur vor der Stelle nennt den neuen Eintrag nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 9, "head": 9}}},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"insert": "Frische "}]}]}, "b": {"type": "split", "item": "a", "position": 13, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: Tippen nur hinter der Stelle nennt den geteilten Eintrag nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 10}, {"insert": "dunkles "}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "a",
+      "expected": {"a": {"type": "text", "edits": [{"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"retain": 5}, {"insert": "dunkles "}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: ein leeres Delta am geteilten Eintrag bleibt ein Paar an ihm",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}]},
+      "a": {"type": "text", "edits": [{"target": "a", "delta": []}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": []}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Text an X an Teilen von X: trägt die Text-Änderung schon ein Paar für den neuen Eintrag, bleibt sie unverändert; ohne Stand, weil auf jedem eine der beiden nicht gilt",
+      "a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 9}, {"insert": "!"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"insert": "x"}]}]},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "first": "b",
+      "expected": {"a": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 9}, {"insert": "!"}]}, {"target": "00000000-0000-4000-8000-0000000000f1", "delta": [{"insert": "x"}]}]}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}}
+    },
+    {
+      "name": "Teilen an Teilen desselben Eintrags: das mit der größeren Stelle zielt auf den neuen Eintrag des anderen; größere früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 12, "head": 12}, "c2": {"target": "a", "anchor": 7, "head": 7}, "c3": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "split", "item": "a", "position": 9, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"},
+      "first": "a",
+      "expected": {"a": {"type": "split", "item": "00000000-0000-4000-8000-0000000000f2", "position": 4, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"}}
+    },
+    {
+      "name": "Teilen an Teilen desselben Eintrags: das mit der größeren Stelle zielt auf den neuen Eintrag des anderen; größere später",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 12, "head": 12}, "c2": {"target": "a", "anchor": 7, "head": 7}, "c3": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "split", "item": "a", "position": 9, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"},
+      "first": "b",
+      "expected": {"a": {"type": "split", "item": "00000000-0000-4000-8000-0000000000f2", "position": 4, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"}}
+    },
+    {
+      "name": "Teilen an Teilen desselben Eintrags an gleicher Stelle: das früher eingereihte zielt auf den neuen Eintrag des anderen; a früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 12, "head": 12}, "c2": {"target": "a", "anchor": 7, "head": 7}, "c3": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"},
+      "first": "a",
+      "expected": {"a": {"type": "split", "item": "00000000-0000-4000-8000-0000000000f2", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"}}
+    },
+    {
+      "name": "Teilen an Teilen desselben Eintrags an gleicher Stelle: das früher eingereihte zielt auf den neuen Eintrag des anderen; b früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}], "cursors": {"c1": {"target": "a", "anchor": 12, "head": 12}, "c2": {"target": "a", "anchor": 7, "head": 7}, "c3": {"target": "a", "anchor": 5, "head": 5}}},
+      "a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f2"},
+      "first": "b",
+      "expected": {"a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "split", "item": "00000000-0000-4000-8000-0000000000f1", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f2"}}
+    },
+    {
+      "name": "Teilen an Teilen verschiedener Einträge bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "split", "item": "b", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f2"},
+      "first": "a",
+      "expected": {"a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "split", "item": "b", "position": 2, "new_item": "00000000-0000-4000-8000-0000000000f2"}}
+    },
+    {
+      "name": "Teilen an Anlegen an anderer Stelle bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "b", "text": "Käse"}]},
+      "a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-0000000000f3", "parent": null, "after": "b"},
+      "first": "b",
+      "expected": {"a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "create", "item": "00000000-0000-4000-8000-0000000000f3", "parent": null, "after": "b"}}
+    },
+    {
+      "name": "Teilen an Abhaken desselben Eintrags bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch und Brot", "checked": true}]},
+      "a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "b": {"type": "check", "item": "a", "value": false},
+      "first": "a",
+      "expected": {"a": {"type": "split", "item": "a", "position": 5, "new_item": "00000000-0000-4000-8000-0000000000f1"}, "b": {"type": "check", "item": "a", "value": false}}
     }
   ]
 }
