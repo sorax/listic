@@ -193,6 +193,42 @@ defmodule Listic.Sync.State do
   end
 
   @doc """
+  Versetzt den Eintrag `id` samt allem darunter unter `parent` (`nil` für die
+  oberste Ebene): direkt hinter `predecessor`, ohne Vorgänger (`nil`) als
+  ersten. Der Vorgänger muss ein Unter-Eintrag von `parent` sein; ist er der
+  Eintrag selbst, bleibt dieser an seinem Platz.
+  """
+  @spec move_item(t(), item_id(), item_id() | nil, item_id() | nil) :: t()
+  def move_item(state, id, _parent, id), do: state
+
+  def move_item(state, id, parent, predecessor) do
+    old_parent = Map.fetch!(state.items, id).parent
+    children = Map.update!(state.children, old_parent, &List.delete(&1, id))
+    siblings = Map.get(children, parent, [])
+
+    index =
+      if predecessor == nil,
+        do: 0,
+        else: Enum.find_index(siblings, &(&1 == predecessor)) + 1
+
+    %{
+      state
+      | items: Map.update!(state.items, id, &%{&1 | parent: parent}),
+        children: Map.put(children, parent, List.insert_at(siblings, index, id))
+    }
+  end
+
+  @doc """
+  Der Eintrag `id` und alle Einträge über ihm, vom Eintrag aufwärts; für
+  `nil`, die oberste Ebene, keiner. Der Eintrag muss existieren.
+  """
+  @spec self_and_ancestors(t(), item_id() | nil) :: [item_id()]
+  def self_and_ancestors(_state, nil), do: []
+
+  def self_and_ancestors(state, id),
+    do: [id | self_and_ancestors(state, Map.fetch!(state.items, id).parent)]
+
+  @doc """
   Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
   ihm wurde gelöscht. Der Eintrag muss existieren.
   """

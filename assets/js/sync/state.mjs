@@ -102,6 +102,34 @@ export function insertItem(state, id, parent, after) {
   return {...state, items, children}
 }
 
+// Versetzt den Eintrag `id` samt allem darunter unter `parent` (`null` für
+// die oberste Ebene): direkt hinter `after`, ohne Vorgänger (`null`) als
+// ersten. Der Vorgänger muss ein Unter-Eintrag von `parent` sein; ist er der
+// Eintrag selbst, bleibt dieser an seinem Platz.
+export function moveItem(state, id, parent, after) {
+  if (after === id) return state
+
+  const item = state.items.get(id)
+  const children = new Map(state.children)
+  children.set(item.parent, children.get(item.parent).filter((child) => child !== id))
+
+  const siblings = [...(children.get(parent) ?? [])]
+  siblings.splice(after === null ? 0 : siblings.indexOf(after) + 1, 0, id)
+  children.set(parent, siblings)
+
+  const items = new Map(state.items)
+  items.set(id, {...item, parent})
+  return {...state, items, children}
+}
+
+// Der Eintrag `id` und alle Einträge über ihm, vom Eintrag aufwärts; für
+// `null`, die oberste Ebene, keiner. Der Eintrag muss existieren.
+export function selfAndAncestors(state, id) {
+  const ids = []
+  for (let current = id; current !== null; current = state.items.get(current).parent) ids.push(current)
+  return ids
+}
+
 // Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
 // ihm wurde gelöscht. Der Eintrag muss existieren.
 export function isDeleted(state, id) {

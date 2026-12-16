@@ -15,12 +15,19 @@
 //
 //     {"type": "create", "item": "<neue ID>", "parent": "a", "after": "b"}
 //
+// und „Verschieben“, der Eintrag `item` samt allem darunter direkt hinter
+// den Vorgänger `after` unter das Elternteil `parent`, mit denselben Angaben
+// für Elternteil und Vorgänger wie beim Anlegen. Steht der Eintrag schon
+// dort, wohin er soll, etwa hinter sich selbst, bleibt er an seinem Platz:
+//
+//     {"type": "move", "item": "c", "parent": "a", "after": "b"}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
-// `not_a_child`.
+// `not_a_child`, `cycle`.
 
-import {TITLE, insertItem, isDeleted, putText, textOf} from "./state.mjs"
+import {TITLE, insertItem, isDeleted, moveItem, putText, selfAndAncestors, textOf} from "./state.mjs"
 import {applyDelta, isPlainObject, transformDeltas, transformPosition, wellFormedDelta} from "./text.mjs"
 
 // Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
@@ -28,6 +35,7 @@ import {applyDelta, isPlainObject, transformDeltas, transformPosition, wellForme
 export function wellFormed(change) {
   if (!isPlainObject(change)) return false
   if (change.type === "create") return wellFormedCreate(change)
+  if (change.type === "move") return wellFormedMove(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -43,12 +51,20 @@ export function wellFormed(change) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function wellFormedCreate(change) {
+  return wellFormedPlacement(change) && UUID.test(change.item)
+}
+
+function wellFormedMove(change) {
+  return wellFormedPlacement(change)
+}
+
+// Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
+function wellFormedPlacement(change) {
   const optionalId = (id) => id === null || typeof id === "string"
 
   return (
     Object.keys(change).length === 4 &&
     typeof change.item === "string" &&
-    UUID.test(change.item) &&
     "parent" in change &&
     optionalId(change.parent) &&
     "after" in change &&
@@ -71,6 +87,7 @@ function wellFormedEdit(edit) {
 export function applyChange(state, change) {
   if (!wellFormed(change)) return {ok: false, error: "malformed"}
   if (change.type === "create") return applyCreate(state, change)
+  if (change.type === "move") return applyMove(state, change)
 
   let current = state
 
@@ -101,6 +118,24 @@ function applyCreate(state, {item, parent, after}) {
   return {ok: true, state: insertItem(state, item, parent, after)}
 }
 
+// Verschieben lässt alle Cursor unverändert; sie bleiben in ihrem Eintrag.
+// Das neue Elternteil darf weder der Eintrag selbst noch einer darunter sein.
+function applyMove(state, {item, parent, after}) {
+  const error =
+    checkItem(state, item) ||
+    (parent !== null && checkItem(state, parent)) ||
+    (after !== null && checkItem(state, after))
+  if (error) return {ok: false, error}
+
+  if (selfAndAncestors(state, parent).includes(item)) return {ok: false, error: "cycle"}
+
+  if (after !== null && state.items.get(after).parent !== parent) {
+    return {ok: false, error: "not_a_child"}
+  }
+
+  return {ok: true, state: moveItem(state, item, parent, after)}
+}
+
 function checkTarget(state, target) {
   return target === TITLE ? null : checkItem(state, target)
 }
@@ -114,10 +149,10 @@ function checkItem(state, id) {
 }
 
 // Rechnet eine Auswahl an einer richtig aufgebauten Änderung um. Eine
-// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen lässt sie
-// unverändert.
+// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen und
+// Verschieben lassen sie unverändert.
 export function transformCursor(cursor, change) {
-  if (change.type === "create") return cursor
+  if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
   if (!edit) return cursor
@@ -130,11 +165,11 @@ export function transformCursor(cursor, change) {
 }
 
 function transformCursors(state, target, delta) {
+  const change = {type: "text", edits: [{target, delta}]}
   const cursors = {}
 
   for (const [connection, cursor] of Object.entries(state.cursors)) {
-    cursors[connection] =
-      cursor.target === target ? transformCursor(cursor, {edits: [{target, delta}]}) : cursor
+    cursors[connection] = cursor.target === target ? transformCursor(cursor, change) : cursor
   }
 
   return {...state, cursors}
