@@ -13,12 +13,12 @@ const TITLE = "title"
 //   als ersten Unter-Eintrag, wenn der Eintrag welche hat; der Cursor steht
 //   danach im neuen (`focus`). Am Textanfang eines Eintrags mit Text darüber;
 //   der Cursor bleibt beim Text.
-// - `{focus: cursor}` setzt den Cursor, ohne Änderung: im Titel an den Anfang
-//   des ersten Eintrags.
+// - `{focus: cursor}` setzt den Cursor, ohne Änderung: im Titel, auch mit
+//   einer Auswahl, an den Anfang des ersten Eintrags.
 //
-// Mitten im Text und mit einer Auswahl tut Enter nichts.
+// Mitten im Text und mit einer Auswahl in einem Eintrag tut Enter nichts.
 export function enterAction(view, cursor) {
-  if (!cursor || cursor.anchor !== cursor.head) return null
+  if (!cursor) return null
 
   const entries = visibleEntries(view)
 
@@ -26,6 +26,8 @@ export function enterAction(view, cursor) {
     const [first] = entries
     return first ? {focus: {target: first.item.id, anchor: 0, head: 0}} : null
   }
+
+  if (cursor.anchor !== cursor.head) return null
 
   const entry = entries.find(({item}) => item.id === cursor.target)
   if (!entry) return null

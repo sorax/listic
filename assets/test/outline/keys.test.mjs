@@ -75,11 +75,15 @@ describe("enterAction", () => {
     assert.deepEqual(enterAction(withDeleted, at("title", 0)), {focus: at("b", 0)})
   })
 
+  test("auch mit einer Auswahl im Titel springt der Cursor an den Anfang des ersten Eintrags", () => {
+    assert.deepEqual(enterAction(flat, {target: "title", anchor: 0, head: 5}), {focus: at("a", 0)})
+  })
+
   test("mitten im Text geschieht nichts", () => {
     assert.equal(enterAction(flat, at("a", 2)), null)
   })
 
-  test("mit einer Auswahl geschieht nichts", () => {
+  test("mit einer Auswahl in einem Eintrag geschieht nichts", () => {
     assert.equal(enterAction(flat, {target: "a", anchor: 0, head: 5}), null)
   })
 
