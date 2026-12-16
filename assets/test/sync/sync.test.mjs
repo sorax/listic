@@ -159,6 +159,24 @@ describe("Ablehnung", () => {
       change: textChange("b", [{retain: 4}, {insert: "?"}]),
     })
   })
+  test("eine Ablehnung einer Einreichung, die ein voller Stand verworfen hat, lässt die neue Warteschlange unberührt", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!"}])
+    const discarded = sync.nextSubmission()
+
+    sync.load({process: PROCESS, revision: 3, state: {title: "", items: [{id: "a", text: "Brot"}]}})
+    sync.edit("a", [{retain: 4}, {insert: "?"}])
+
+    sync.rejected({id: discarded.id, reason: "deleted_item"})
+
+    assert.deepEqual(texts(sync), ["Brot?"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-2",
+      process: PROCESS,
+      revision: 3,
+      change: textChange("a", [{retain: 4}, {insert: "?"}]),
+    })
+  })
 })
 
 describe("Zusammenfassen", () => {
@@ -283,6 +301,27 @@ describe("eigener Cursor", () => {
 
     assert.deepEqual(texts(sync), ["aZXbc"])
     assert.deepEqual(sync.cursor(), at("a", 3))
+  })
+
+  test("rutscht bei einer eigenen Änderung ohne mitgegebenen Cursor mit", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 5))
+
+    sync.edit("a", [{retain: 2}, {insert: "xy"}])
+
+    assert.deepEqual(sync.cursor(), at("a", 7))
+  })
+
+  test("ist leer, wenn ein voller Stand sein Ziel nicht mehr enthält oder als gelöscht führt", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+
+    sync.select(at("a", 2))
+    sync.load({process: PROCESS, revision: 1, state: {title: "", items: [{id: "b", text: "Brot"}]}})
+    assert.equal(sync.cursor(), null)
+
+    sync.select(at("b", 2))
+    sync.load({process: PROCESS, revision: 2, state: {title: "", items: [{id: "b", text: "Brot", deleted: true}]}})
+    assert.equal(sync.cursor(), null)
   })
 
   test("bleibt nach einer Ablehnung im Text, der danach noch angezeigt wird", () => {
