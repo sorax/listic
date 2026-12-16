@@ -602,23 +602,69 @@ describe("ein Schritt entfällt, der eine fremde Änderung überschreiben würde
     assert.equal(sync.undo(), false)
   })
 
-  test("Löschen als Umkehrung entfällt, wenn ein anderer einen Eintrag darunter umgehakt, dorthin verschoben oder dort angelegt hat", () => {
+  // Wiederherstellen von b ergibt Löschen als Umkehrung; die Einträge
+  // darunter stehen schon im geladenen Stand.
+  function restoredBranch() {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: "b", text: "Brot", deleted: true, children: [{id: "c", text: "Butter"}, {id: "d", text: "Käse"}]},
+      {id: "e", text: "Eier"},
+    ])
+    sync.restore({item: "b"})
+    drain(sync)
+    return sync
+  }
+
+  test("Löschen als Umkehrung entfällt, wenn ein anderer einen Eintrag darunter ändert, dorthin oder daraus verschiebt, dort anlegt oder hinein verschmilzt", () => {
     const changes = [
-      (item) => ({type: "check", item: uuid(150), value: true}),
-      (item) => ({type: "move", item: "a", parent: item, after: null}),
-      (item) => ({type: "create", item: uuid(200), parent: item, after: null}),
+      {type: "check", item: "c", value: true},
+      {type: "delete", item: "c", replacement: uuid(201)},
+      {type: "split", item: "c", position: 3, new_item: uuid(202)},
+      {type: "move", item: "a", parent: "b", after: null},
+      {type: "move", item: "c", parent: null, after: "e"},
+      {type: "create", item: uuid(200), parent: "b", after: null},
+      {type: "merge", item: "d", target: "c", position: 6},
+      {type: "merge", item: "e", target: "d", position: 4},
     ]
 
     for (const change of changes) {
-      const {sync} = loaded([{id: "a", text: "Milch"}])
-      const item = sync.create({parent: null, after: "a"})
-      drain(sync)
-      foreign(sync, 2, {type: "create", item: uuid(150), parent: item, after: null})
+      const sync = restoredBranch()
 
-      foreign(sync, 3, change(item))
+      foreign(sync, 2, change)
 
-      assert.equal(sync.undo(), false)
-      assert.equal(ids(sync).includes(item), true)
+      assert.equal(sync.undo(), false, JSON.stringify(change))
+      assert.equal(ids(sync).includes("b"), true)
+    }
+  })
+
+  test("Löschen als Umkehrung entfällt, wenn ein anderer den Eintrag selbst in einen anderen verschmilzt", () => {
+    const {sync} = loaded([
+      {id: "a", text: "Milch"},
+      {id: "b", text: "Brot", deleted: true},
+    ])
+    sync.restore({item: "b"})
+    drain(sync)
+
+    foreign(sync, 2, {type: "merge", item: "b", target: "a", position: 5})
+
+    assert.equal(sync.undo(), false)
+    assert.deepEqual(texts(sync), ["MilchBrot"])
+  })
+
+  test("Löschen als Umkehrung bleibt bei Text ohne Wirkung darunter und bei Änderungen außerhalb des Zweigs", () => {
+    const changes = [
+      textChange("c", [{retain: 6}]),
+      {type: "check", item: "a", value: true},
+      {type: "move", item: "e", parent: null, after: null},
+    ]
+
+    for (const change of changes) {
+      const sync = restoredBranch()
+
+      foreign(sync, 2, change)
+
+      assert.equal(sync.undo(), true, JSON.stringify(change))
+      assert.deepEqual(drain(sync), [{type: "delete", item: "b", replacement: uuid(1)}])
     }
   })
 
