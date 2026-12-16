@@ -6,6 +6,10 @@
 // Verbindungen. Die anderen stehen im bestätigten Stand und werden mit jeder
 // Änderung umgerechnet, in der Anzeige auch an den wartenden eigenen.
 //
+// Außerdem hält es die offenen Lösch-Hinweise (`notices`): Löscht ein anderer
+// Bearbeiter den Zweig mit dem eigenen Cursor, entsteht einer; Schließen und
+// Wiederherstellen nehmen ihn weg. Ein voller Stand (`load`) lässt sie stehen.
+//
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
 // als unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
@@ -53,6 +57,7 @@ export class Sync {
   // unterwegs ist; eine Antwort auf sie ignoriert `rejected` danach, und
   // eine spätere Annahme zählt `accepted` als fremde Änderung. Die
   // Verbindung ist neu; ein eigener Cursor wird deshalb erneut gemeldet.
+  // Die offenen Lösch-Hinweise bleiben stehen.
   load({process, revision, state, connection = null, connections = []}) {
     this.#process = process
     this.#revision = revision
