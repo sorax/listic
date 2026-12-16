@@ -80,13 +80,6 @@ defmodule ListicWeb.OutlineLive.NoticesTest do
     |> assert_has("#notices-#{@bread}", text: "Alice hat einen leeren Eintrag gelöscht")
   end
 
-  test "übergeht Hinweise, die nicht die Form eines Hinweises haben", %{session: session} do
-    session
-    |> report([%{"item" => @bread}, notice(@cheese, "Bob", "Käse"), "kaputt"])
-    |> assert_has("#notices li", count: 1)
-    |> assert_has("#notices-#{@cheese}")
-  end
-
   defp notice(item, name, text), do: %{"item" => item, "name" => name, "text" => text}
 
   defp report(session, notices) do

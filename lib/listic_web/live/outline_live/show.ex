@@ -117,16 +117,14 @@ defmodule ListicWeb.OutlineLive.Show do
   end
 
   def handle_event("notices", %{"notices" => notices}, socket) when is_list(notices) do
-    {:noreply, stream(socket, :notices, Enum.flat_map(notices, &notice_from_wire/1), reset: true)}
+    {:noreply, stream(socket, :notices, Enum.map(notices, &notice_from_wire/1), reset: true)}
   end
 
-  # Was nicht die Form eines Hinweises hat, kann nur ein fehlerhafter Hook
-  # schicken; es wird übergangen.
-  defp notice_from_wire(%{"item" => item, "name" => name, "text" => text})
-       when is_binary(item) and is_binary(name) and is_binary(text),
-       do: [%{id: item, name: name, text: text}]
-
-  defp notice_from_wire(_notice), do: []
+  # Wie bei `submit` und `cursor` wird nicht gefiltert: Schickt der Hook einen
+  # Hinweis in anderer Form, stürzt der Prozess ab und der Fehler steht im
+  # Log, statt dass der Hinweis still fehlt.
+  defp notice_from_wire(%{"item" => item, "name" => name, "text" => text}),
+    do: %{id: item, name: name, text: text}
 
   # Jeder Bearbeiter einmal, der eigene vorn. Den eigenen liefert die
   # Bearbeiter-Auskunft: Ein anderes Fenster desselben Bearbeiters kann noch
