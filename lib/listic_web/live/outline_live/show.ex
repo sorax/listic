@@ -12,11 +12,21 @@ defmodule ListicWeb.OutlineLive.Show do
   - `"join"`: tritt der Liste bei. Die Antwort nennt `connection`,
     `process`, `revision` und den vollen Stand `state` in seiner JSON-Form
     (`Listic.Sync.State.to_wire/1`).
+  - `"submit"`: reicht eine Änderung mit `id`, `process`, `revision` und
+    `change` ein. Es gibt keine Antwort; das Ergebnis kommt im Strom.
+
+  ## Ereignisse an den Hook
+
+  Jede Nachricht des Stroms geht als Ereignis `"stream"` an den Hook, in der
+  Reihenfolge, in der der Listen-Prozess sie verarbeitet hat. `"type"` ist
+  `"accepted"`, `"rejected"`, `"stale"`, `"joined"` oder `"left"`; die
+  übrigen Angaben entsprechen denen des Stroms, mit Zeichenketten als
+  Schlüsseln.
   """
   use ListicWeb, :live_view
 
-  alias Listic.OutlineServer
   alias Listic.Outlines
+  alias Listic.OutlineServer
   alias Listic.Sync.State
   alias ListicWeb.OutlineLive.Title
 
