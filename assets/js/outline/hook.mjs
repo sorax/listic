@@ -26,7 +26,8 @@
 // So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
 // Zeicheneingabe in den übrigen Einträgen erhalten. Versetzt er den Eintrag
 // mit dem Fokus, setzt er Fokus und eigenen Cursor danach wieder hinein.
-// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht hat,
+// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht hat, oder
+// versetzt ein fremdes Teilen den eigenen Cursor in den neuen Eintrag,
 // bekommt das Ziel des eigenen Cursors den Fokus, damit Weitertippen dort
 // landet.
 //
@@ -106,7 +107,21 @@ export const Outline = {
     if (!this.connection.receive(event)) return
 
     this.render()
+    this.followCursor()
     this.submit()
+  },
+
+  // Hat eine fremde Änderung den eigenen Cursor in ein anderes Ziel versetzt,
+  // etwa ein Teilen in den neuen Eintrag, folgt ihm der Fokus, damit
+  // Weitertippen dort landet. Während einer zusammengesetzten Zeicheneingabe
+  // bleibt der Fokus, wo er ist.
+  followCursor() {
+    const focused = targetOf(document.activeElement)
+    const cursor = this.sync.cursor()
+
+    if (focused !== null && cursor && cursor.target !== focused && this.composing === null) {
+      this.focusCursor()
+    }
   },
 
   submit() {
