@@ -145,10 +145,24 @@ export function applyChange(state, change) {
   if (change.type === "delete") return applyDelete(state, change)
   if (change.type === "restore") return applyRestore(state, change)
 
+  return applyText(state, change, checkTarget)
+}
+
+// Wendet eine richtig aufgebaute Text-Änderung auch an einem gelöschten
+// Eintrag an, dessen Text im Stand bleibt; nur ein unbekanntes Ziel und ein
+// unpassendes Delta lehnt sie ab. Das braucht das Sync-Modul für die
+// Anzeige: Tippen, das galt, als es eingegeben wurde, bleibt so Teil des
+// Stands, auf dem die Eingaben dahinter formuliert sind, auch wenn jemand
+// sein Ziel inzwischen gelöscht hat.
+export function applyTextToDeleted(state, change) {
+  return applyText(state, change, (current, target) => (textOf(current, target) === undefined ? "unknown_item" : null))
+}
+
+function applyText(state, change, check) {
   let current = state
 
   for (const {target, delta} of change.edits) {
-    const error = checkTarget(current, target)
+    const error = check(current, target)
     if (error) return {ok: false, error}
 
     const result = applyDelta(textOf(current, target), delta)

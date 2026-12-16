@@ -88,3 +88,8 @@ export function transformDeltas(earlier, later) {
 export function composeDeltas(first, second) {
   return new Delta(first).compose(new Delta(second)).ops
 }
+
+// Das Delta, das ein richtig aufgebautes Delta am Text `base` zurücknimmt.
+export function invertDelta(delta, base) {
+  return new Delta(delta).invert(new Delta().insert(base)).ops
+}

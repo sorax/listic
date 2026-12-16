@@ -12,9 +12,9 @@
 // er mit einem erneuten Beitritt einen vollen Stand und übergibt ihn an
 // `load`.
 
-import {applyChange, transform, transformCursor, wellFormed} from "./core.mjs"
+import {applyChange, applyTextToDeleted, transform, transformCursor, wellFormed} from "./core.mjs"
 import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
-import {composeDeltas} from "./text.mjs"
+import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 
 export class Sync {
   #newId
@@ -230,8 +230,9 @@ export class Sync {
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
-    this.#queue.shift()
+    const {change} = this.#queue.shift()
     this.#inFlight = false
+    this.#withdraw(change)
     this.#refresh()
   }
 
@@ -365,6 +366,37 @@ export class Sync {
     return current
   }
 
+  // Nimmt eine abgelehnte eigene Text-Änderung aus der Formulierung der
+  // übrigen wartenden: Jede wartende ist auf dem Stand formuliert, den die
+  // Änderungen vor ihr hinterlassen, also womöglich mit der abgelehnten. Sie
+  // werden deshalb der Reihe nach an deren Umkehrung nachgezogen. Das
+  // betrifft Tippen, das galt, als es eingegeben wurde, und erst abgelehnt
+  // wird, weil jemand sein Ziel inzwischen gelöscht hat; wird das Ziel danach
+  // wiederhergestellt, gilt das spätere Tippen ohne das abgelehnte. Text, der
+  // zu der Änderung nicht passt, etwa eine abgelehnte Eingabe mit
+  // Zeilenumbruch, galt nie; dann bleibt alles, wie es ist.
+  #withdraw(change) {
+    if (change.type !== "text") return
+
+    const edits = []
+
+    for (const {target, delta} of change.edits) {
+      const text = textOf(this.#confirmed, target)
+      if (text === undefined || !applyDelta(text, delta).ok) return
+      edits.push({target, delta: invertDelta(delta, text)})
+    }
+
+    let inverse = {type: "text", edits}
+
+    // Wie in `#passThroughQueue` geht die Umkehrung an einer wartenden
+    // Änderung, die die Anzeige überspringt, unverändert vorbei.
+    for (const entry of this.#queue) {
+      const [inverseAfter, entryAfter] = transform(inverse, entry.change)
+      entry.change = entryAfter
+      if (entry.applies) inverse = inverseAfter
+    }
+  }
+
   // Der Server hat die Änderung auf genau diesem Stand angenommen; gilt sie
   // hier nicht, weicht der bestätigte Stand von seinem ab.
   #applyConfirmed(change) {
@@ -373,9 +405,17 @@ export class Sync {
     return result.state
   }
 
+  // Tippen an einem Eintrag, den jemand inzwischen gelöscht hat, ändert in
+  // der Anzeige dessen verborgenen Text. So bleibt jede wartende Änderung auf
+  // dem Stand formuliert, den die Anzeige vor ihr zeigt, auch wenn der
+  // Eintrag danach wiederhergestellt oder das Tippen abgelehnt wird.
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
-      const result = applyChange(state, entry.change)
+      let result = applyChange(state, entry.change)
+      if (!result.ok && result.error === "deleted_item" && entry.change.type === "text") {
+        result = applyTextToDeleted(state, entry.change)
+      }
+
       entry.applies = result.ok
       return result.ok ? result.state : state
     }, this.#confirmed)

@@ -950,6 +950,40 @@ describe("Löschen und Wiederherstellen", () => {
     assert.deepEqual(sync.cursor(), {target: "x", anchor: 5, head: 5})
   })
 
+  test("wird eigenes Tippen abgelehnt, weil jemand den Eintrag gelöscht hat, gilt späteres Tippen nach dem Wiederherstellen ohne das abgelehnte", () => {
+    const sync = loaded([
+      {id: "x", text: "Milch"},
+      {id: "a", text: "Brot"},
+    ])
+    sync.edit("a", [{retain: 4}, {insert: "!"}], {target: "a", anchor: 5, head: 5})
+    const first = sync.nextSubmission()
+    sync.edit("a", [{retain: 5}, {insert: "?"}], {target: "a", anchor: 6, head: 6})
+
+    sync.accepted({revision: 1, id: "o1", change: {type: "delete", item: "a", replacement: uuid(9)}, sender: OTHER})
+    sync.rejected({id: first.id})
+    sync.accepted({revision: 2, id: "o2", change: {type: "restore", item: "a"}, sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["Milch", "Brot?"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 4}, {insert: "?"}]))
+  })
+
+  test("stellt man einen fremd gelöschten Eintrag selbst wieder her, gilt Tippen darin nach der Ablehnung früheren Tippens an der richtigen Stelle", () => {
+    const sync = loaded([
+      {id: "x", text: "Milch"},
+      {id: "a", text: "Brot"},
+    ])
+    sync.edit("a", [{insert: "Neu "}], {target: "a", anchor: 4, head: 4})
+    const first = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "o1", change: {type: "delete", item: "a", replacement: uuid(9)}, sender: OTHER})
+    sync.restore({item: "a"})
+    const end = texts(sync)[1].length
+    sync.edit("a", [{retain: end}, {insert: "?"}], {target: "a", anchor: end + 1, head: end + 1})
+    sync.rejected({id: first.id})
+
+    assert.deepEqual(texts(sync), ["Milch", "Brot?"])
+  })
+
   test("Wiederherstellen bringt den Eintrag samt allem darunter zurück und lässt den Cursor stehen", () => {
     const sync = loaded([
       {id: "x", text: "Milch"},
