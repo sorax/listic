@@ -237,13 +237,17 @@ export class Sync {
     this.#revision = revision
 
     // Löscht die fremde Änderung den Zweig mit dem eigenen Cursor, rückt
-    // dieser wie nach eigenem Löschen nach oben.
+    // dieser wie nach eigenem Löschen nach oben. Dazu zählt ein Cursor in
+    // einem Eintrag, den erst ein wartendes eigenes Teilen anlegt: Am
+    // gelöschten Eintrag teilt die Anzeige verborgen und hängt den neuen
+    // darunter (`#refresh`).
     const before = this.#display
     let deleted = null
 
     if (this.#queue[0]?.id === id) {
       this.#queue.shift()
       this.#inFlight = false
+      this.#refresh()
     } else {
       const after = this.#passThroughQueue(change)
 
@@ -251,9 +255,11 @@ export class Sync {
         this.#cursor = transformCursor(this.#cursor, after, before)
         if (this.#cursor === null) deleted = after.item
       }
-    }
 
-    this.#refresh()
+      const cursor = this.#cursor
+      this.#refresh()
+      if (cursor !== null && transformCursor(cursor, after, this.#display) === null) deleted = after.item
+    }
 
     if (deleted !== null) {
       this.#placeAfterDelete(before, deleted)

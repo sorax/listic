@@ -1244,6 +1244,17 @@ describe("Lösch-Hinweis", () => {
     assert.deepEqual(without.notices(), [])
   })
 
+  test("löscht jemand anderes einen Eintrag, während das eigene Teilen ohne Unter-Einträge wartet, rückt der Cursor aus dem neuen Eintrag nach oben, und es entsteht ein Hinweis", () => {
+    const sync = joined()
+    sync.select({target: "c", anchor: 2, head: 2})
+    sync.split({item: "c", position: 2})
+
+    sync.accepted(deletedBy(BY_ALICE, "c"))
+
+    assert.deepEqual(sync.cursor(), {target: "b", anchor: 8, head: 8})
+    assert.deepEqual(sync.notices(), [{item: "c", name: "Alice", text: "Kä"}])
+  })
+
   test("der Löschende selbst bekommt keinen Hinweis, auch nicht in einem zweiten Fenster", () => {
     const own = joined()
     own.select({target: "a", anchor: 0, head: 0})
