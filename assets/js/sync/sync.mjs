@@ -262,7 +262,9 @@ export class Sync {
     // dieser wie nach eigenem Löschen nach oben. Dazu zählt ein Cursor in
     // einem Eintrag, den erst ein wartendes eigenes Teilen anlegt: Am
     // gelöschten Eintrag teilt die Anzeige verborgen und hängt den neuen
-    // darunter (`#refresh`).
+    // darunter (`#refresh`). Zeigt die neue Anzeige den Eintrag nicht als
+    // gelöscht, etwa wegen eines wartenden eigenen Wiederherstellens, bleibt
+    // der Cursor, wo er ist.
     const before = this.#display
     let deleted = null
 

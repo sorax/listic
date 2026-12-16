@@ -1420,6 +1420,24 @@ describe("Lösch-Hinweis", () => {
     assert.deepEqual(sync.notices(), [{item: "a", name: "Alice", text: "Brot"}])
   })
 
+  test("zeigt die Anzeige den gelöschten Eintrag dank eines wartenden eigenen Wiederherstellens weiter, bleibt der Cursor stehen, und es entsteht kein Hinweis, auch wenn er erst jetzt darunter steht", () => {
+    const sync = joined()
+    // B unter A heraus hinter A verschieben, dann A löschen und wiederherstellen.
+    sync.move({item: "b", parent: null, after: "a"})
+    sync.delete({item: "a"})
+    sync.restore({item: "a"})
+    sync.select({target: "b", anchor: 2, head: 2})
+    sync.nextSubmission()
+
+    // Mit A gelöscht scheitert das Verschieben, und B bleibt unter A.
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "a", "b", "c"])
+    assert.equal(sync.view().items[1].children[0].id, "b")
+    assert.deepEqual(sync.cursor(), {target: "b", anchor: 2, head: 2})
+    assert.deepEqual(sync.notices(), [])
+  })
+
   test("steht der eigene Cursor in einem Eintrag darunter, nennt der Hinweis den gelöschten Eintrag", () => {
     const sync = joined()
     sync.select({target: "b", anchor: 0, head: 0})
