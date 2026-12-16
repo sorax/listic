@@ -89,12 +89,17 @@ defmodule ListicWeb.OutlineLive.Show do
     {:noreply, socket}
   end
 
-  # Jeder Bearbeiter einmal, der eigene vorn.
+  # Jeder Bearbeiter einmal, der eigene vorn. Den eigenen liefert die
+  # Bearbeiter-Auskunft: Ein anderes Fenster desselben Bearbeiters kann noch
+  # mit seinem alten Namen verbunden sein.
   defp editors(connections, current_editor) do
-    connections
-    |> Map.values()
-    |> Enum.uniq_by(& &1.id)
-    |> Enum.sort_by(&(&1.id != current_editor.id))
+    others =
+      connections
+      |> Map.values()
+      |> Enum.reject(&(&1.id == current_editor.id))
+      |> Enum.uniq_by(& &1.id)
+
+    [current_editor | others]
   end
 
   # Der Strom des Listen-Prozesses geht in unveränderter Reihenfolge an den

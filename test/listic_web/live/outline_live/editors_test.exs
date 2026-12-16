@@ -105,6 +105,36 @@ defmodule ListicWeb.OutlineLive.EditorsTest do
     |> assert_editor_shown(@carol)
   end
 
+  test "zeigt den eigenen Bearbeiter mit dem neuen Namen, auch wenn ein anderes Fenster noch mit dem alten verbunden ist",
+       %{conn: conn, outline: outline} do
+    connect(outline.id, %{@alice | name: "Alicia"})
+
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> with_view(&join/1)
+    |> assert_has("#editors li", count: 2)
+    |> assert_editor_shown(@alice)
+    |> refute_has("#editors li", text: "Alicia")
+  end
+
+  test "zeigt einen anderen Bearbeiter nach dem Umbenennen mit dem neuen Namen",
+       %{conn: conn, outline: outline} do
+    session = conn |> visit(~p"/listen/#{outline.id}") |> with_view(&join/1)
+
+    old = connect(outline.id, %{@carol | name: "Caro"})
+    connect(outline.id, @carol)
+    stop_connection(old)
+
+    session
+    |> with_view(fn view ->
+      await_push(view, "joined")
+      await_push(view, "joined")
+      await_push(view, "left")
+    end)
+    |> assert_editor_shown(@carol)
+    |> refute_has("#editors li", text: "Caro", exact: true)
+  end
+
   defp assert_editor_shown(session, editor) do
     assert_has(
       session,
