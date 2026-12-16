@@ -113,9 +113,13 @@ defmodule ListicWeb.OutlineLive.Show do
   end
 
   defp track_connections(socket, {:joined, connection}) do
-    socket
-    |> update(:connections, &Map.put(&1, connection.id, connection.editor))
-    |> stream_insert(:editors, connection.editor)
+    socket = update(socket, :connections, &Map.put(&1, connection.id, connection.editor))
+
+    # Den eigenen Eintrag ersetzt kein anderes Fenster desselben Bearbeiters:
+    # Es kann mit seinem alten Namen beitreten.
+    if connection.editor.id == socket.assigns.current_editor.id,
+      do: socket,
+      else: stream_insert(socket, :editors, connection.editor)
   end
 
   defp track_connections(socket, {:left, %{id: id}}) do
