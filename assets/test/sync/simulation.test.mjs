@@ -1,7 +1,8 @@
 // Zufallssimulation: mehrere Sync-Module und ein Server-Modell aus denselben
 // zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen, Anlegen,
 // Teilen, Verschmelzen, Verschieben, auch ungültiges, Abhaken, Löschen und
-// Wiederherstellen, auch ungültiges), Einreichungen, Verarbeitung beim
+// Wiederherstellen, auch ungültiges, Rückgängig und Wiederholen),
+// Einreichungen, Verarbeitung beim
 // Server und Zustellungen sind zufällig verzahnt; der Zufall hat einen
 // festen Startwert und kommt ohne weiteres Paket aus. Am Ende zeigt jedes
 // Modul denselben Stand wie das Server-Modell, der Nachweis aus ADR 0001.
@@ -21,7 +22,10 @@
 // Wiederherstellen auch, wenn der Eintrag dort nicht selbst gelöscht ist,
 // und Verschmelzen auch, wenn der Eintrag dort Unter-Einträge oder einen
 // anderen Eintrag über sich hat oder ein anderes Verschmelzen die Länge des
-// Ziels verändert hat. Nach jeder angenommenen Änderung hat der Server
+// Ziels verändert hat. Eine Änderung aus Rückgängig oder Wiederholen darf
+// aus jedem Grund scheitern, nur nicht, weil sie fehlerhaft aufgebaut ist:
+// Wann ein Schritt zum Schutz fremder Änderungen entfällt, regelt das
+// Sync-Modul noch nicht. Nach jeder angenommenen Änderung hat der Server
 // mindestens einen sichtbaren Eintrag.
 //
 // Bekannte Grenze: Lehnt der Server ein eigenes Verschmelzen ab, dürfen die
@@ -48,17 +52,23 @@ import {
 import {Sync} from "../../js/sync/sync.mjs"
 
 const PROCESS = "sim"
+// Die IDs sind UUIDs wie in der Datenbank; nur dann lässt sich ein
+// Verschmelzen mit einem Teilen mit der früheren ID rückgängig machen.
 const START = {
   title: "Liste",
   items: [
-    {id: "a", text: "Milch"},
-    {id: "b", text: "", children: [{id: "c", text: "Brot 😀"}]},
+    {id: "00000000-0000-4000-8000-00000000000a", text: "Milch"},
+    {
+      id: "00000000-0000-4000-8000-00000000000b",
+      text: "",
+      children: [{id: "00000000-0000-4000-8000-00000000000c", text: "Brot 😀"}],
+    },
   ],
 }
 const CLIENTS = 3
 const STEPS = 400
 const SEEDS = 20
-const DRAIN_ROUNDS = 100
+const DRAIN_ROUNDS = 200
 
 // mulberry32: ein kleiner Zufallsgenerator mit festem Startwert.
 function random(seed) {
@@ -144,6 +154,10 @@ class Client {
     // zuletzt ein eigenes Verschmelzen abgelehnt hat (bekannte Grenze, siehe
     // oben).
     this.shaken = 0
+    // Die Kennungen der Änderungen, die Rückgängig und Wiederholen
+    // eingereicht haben.
+    this.replayed = new Set()
+    this.replayedAccepted = 0
 
     let next = 0
     this.issued = () => next
@@ -255,6 +269,14 @@ class Client {
     this.sync.restore({item: rand.pick(candidates)})
   }
 
+  // Rückgängig oder Wiederholen, wie aus dem Hook.
+  replay(rand) {
+    const first = this.issued()
+    if (rand.next() < 0.6) this.sync.undo()
+    else this.sync.redo()
+    for (let id = first + 1; id <= this.issued(); id++) this.replayed.add(id)
+  }
+
   send() {
     const submission = this.sync.nextSubmission()
     if (!submission) return false
@@ -294,6 +316,7 @@ class Client {
     }
 
     assert.equal(message.id, this.pending.id)
+    if (this.replayed.has(serial(message.id))) this.replayedAccepted++
     this.pending = null
 
     const before = this.sync.view()
@@ -303,6 +326,11 @@ class Client {
 
   assertRejectable({id, change}, reason, state) {
     if (POSITION_REASONS.includes(reason) && serial(id) <= this.shaken) {
+      return
+    }
+
+    if (this.replayed.has(serial(id))) {
+      assert.notEqual(reason, "malformed", "Rückgängig oder Wiederholen reichte eine fehlerhaft aufgebaute Änderung ein")
       return
     }
 
@@ -405,7 +433,7 @@ function simulate(seed) {
 
   for (let step = 0; step < STEPS; step++) {
     const client = rand.pick(clients)
-    const action = rand.int(15)
+    const action = rand.int(17)
 
     if (action < 2) client.type(rand)
     else if (action === 2) client.create(rand)
@@ -415,6 +443,7 @@ function simulate(seed) {
     else if (action === 6) client.restore(rand)
     else if (action === 7) client.split(rand)
     else if (action === 14) client.merge(rand)
+    else if (action > 14) client.replay(rand)
     else if (action < 10) client.send()
     else if (action < 12) client.arrive()
     else client.receive()
@@ -470,6 +499,10 @@ describe("Zufallssimulation", () => {
           `der Server hat kein ${name} angenommen`,
         )
       }
+      assert.ok(
+        clients.some((client) => client.replayedAccepted > 0),
+        "der Server hat keine Änderung aus Rückgängig oder Wiederholen angenommen",
+      )
       assertTree(server.state)
       for (const client of clients) {
         assert.deepEqual(client.sync.view(), toWire(server.state))
