@@ -944,17 +944,30 @@ function samePlace(one, other) {
 // Ist `state` der Stand, auf dem der jüngste Schritt vor dem Nachziehen
 // formuliert ist, gibt es die Schritte zurück, die die erste der Änderungen
 // überschreiben würden (`overwrites`); sonst keine.
+//
+// Den Stand, auf dem ein Schritt formuliert ist, braucht nur die Regel für
+// Löschen, und sie liest daraus nur, welche Einträge es gibt und wo sie
+// hängen. Die Änderungen der jüngeren Schritte werden deshalb erst vor einem
+// Löschen angewandt und nur, wenn eine darunter das ändert (`reshapes`).
+// Sonst kostete jede fremde Änderung eine Kopie des Stands je Änderung im
+// Verlauf.
 function passThroughSteps(changes, steps, {until, state} = {}) {
   const overwriting = new Set()
   let current = changes
+  let pending = []
 
   for (const step of steps.toReversed()) {
     for (const [index, change] of step.changes.entries()) {
       if (until !== undefined && step.owners[index] === until) return overwriting
 
       if (state !== undefined) {
+        if (change.type === "delete" && pending.some(reshapes)) {
+          state = pending.reduce(applyLoosely, state)
+          pending = []
+        }
+
         if (overwrites(change, current[0], state)) overwriting.add(step)
-        state = applyLoosely(state, change)
+        pending.push(change)
       }
 
       let after = change
@@ -1015,6 +1028,13 @@ function touchesBranch(change, item, state) {
     default:
       return inBranch(change.item)
   }
+}
+
+// Ob eine Änderung Einträge anlegt oder ändert, wo Einträge hängen. Löschen
+// legt zwar womöglich den Ersatz-Eintrag an, den aber kein älterer Schritt
+// kennt.
+function reshapes(change) {
+  return ["create", "move", "split", "merge"].includes(change.type)
 }
 
 // Wendet eine Änderung an wie die Anzeige eine wartende (`#refresh`): Tippen

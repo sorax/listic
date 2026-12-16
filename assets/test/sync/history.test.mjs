@@ -637,6 +637,19 @@ describe("ein Schritt entfällt, der eine fremde Änderung überschreiben würde
     }
   })
 
+  test("Löschen als Umkehrung entfällt auch, wenn der geänderte Eintrag erst auf dem Stand des Schritts darunter hängt", () => {
+    const sync = restoredBranch()
+    sync.move({item: "c", parent: null, after: "e"})
+    drain(sync)
+
+    foreign(sync, 3, {type: "check", item: "c", value: true})
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(drain(sync), [{type: "move", item: "c", parent: "b", after: null}])
+    assert.equal(sync.undo(), false)
+    assert.equal(ids(sync).includes("b"), true)
+  })
+
   test("Löschen als Umkehrung entfällt, wenn ein anderer den Eintrag selbst in einen anderen verschmilzt", () => {
     const {sync} = loaded([
       {id: "a", text: "Milch"},
