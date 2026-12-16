@@ -1,6 +1,12 @@
 // Das Sync-Modul im Browser. Reines JavaScript ohne DOM: Es zeigt eigene
 // Änderungen sofort an, reicht sie einzeln ein und arbeitet fremde
 // Änderungen dazwischen ein.
+//
+// Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
+// liefert, schickt er ab, denn der Aufruf markiert die Änderung als
+// unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
+// er mit einem erneuten Beitritt einen vollen Stand und übergibt ihn an
+// `load`.
 
 import {applyChange, transform, transformCursor, wellFormed} from "./core.mjs"
 import {TITLE, fromWire, isDeleted, textOf, toWire} from "./state.mjs"
@@ -16,10 +22,16 @@ export class Sync {
   #display = null
   #cursor = null
 
+  // `newId` erzeugt die Kennung jeder neuen eigenen Änderung.
   constructor({newId = () => globalThis.crypto.randomUUID()} = {}) {
     this.#newId = newId
   }
 
+  // Übernimmt einen vollen Stand in JSON-Form samt Prozess und Revision,
+  // etwa beim Beitreten oder Neuverbinden. Verwirft die Warteschlange,
+  // auch eine Änderung, die gerade unterwegs ist; eine Antwort auf sie
+  // ignoriert `rejected` danach, und eine spätere Annahme zählt `accepted`
+  // als fremde Änderung.
   load({process, revision, state}) {
     this.#process = process
     this.#revision = revision
@@ -29,10 +41,19 @@ export class Sync {
     this.#refresh()
   }
 
+  // Der angezeigte Stand in JSON-Form: der bestätigte Stand mit allen
+  // wartenden eigenen Änderungen, die darauf gelten.
   view() {
     return toWire(this.#display)
   }
 
+  // Nimmt eine eigene Eingabe auf: ein Delta am Ziel `target`, formuliert
+  // auf dem angezeigten Stand (`view`). `cursor` ist der eigene Cursor
+  // nach der Eingabe; fehlt er, wird der bisherige an der Eingabe
+  // umgerechnet. Wirft einen `TypeError`, wenn die Änderung fehlerhaft
+  // aufgebaut ist (`wellFormed`), und lässt den Stand dann unverändert.
+  // Eine Eingabe, die in der Anzeige nicht gilt, wird trotzdem eingereiht
+  // und erst vom Server abgelehnt.
   edit(target, delta, cursor) {
     const change = {type: "text", edits: [{target, delta}]}
     if (!wellFormed(change)) throw new TypeError("Text-Änderung ist fehlerhaft aufgebaut")
@@ -54,6 +75,12 @@ export class Sync {
     this.#refresh()
   }
 
+  // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie
+  // fremde. Steht `id` vorn in der Warteschlange, ist es die eigene, die
+  // unterwegs war; jede andere gilt als fremd und wird durch die
+  // Warteschlange nachgezogen. Wirft, wenn `revision` nicht genau auf die
+  // bisherige folgt oder die Änderung auf dem bestätigten Stand nicht gilt;
+  // der Stand bleibt dann unverändert, und der Aufrufer muss neu beitreten.
   accepted({revision, id, change}) {
     if (revision !== this.#revision + 1) {
       throw new Error(`Revision ${revision} folgt nicht auf ${this.#revision}`)
@@ -73,15 +100,22 @@ export class Sync {
     this.#refresh()
   }
 
+  // Setzt den eigenen Cursor `{target, anchor, head}`, gemessen am
+  // angezeigten Stand, oder leert ihn mit `null`.
   select(cursor) {
     this.#cursor = cursor
     this.#refresh()
   }
 
+  // Der eigene Cursor im angezeigten Stand oder `null`.
   cursor() {
     return this.#cursor
   }
 
+  // Verarbeitet die Ablehnung der Änderung, die unterwegs war: Sie
+  // verschwindet aus Warteschlange und Anzeige, und die nächste kann
+  // hinaus. Eine Ablehnung mit einer anderen Kennung, etwa für eine
+  // Einreichung, die ein voller Stand verworfen hat, wird ignoriert.
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
@@ -90,6 +124,12 @@ export class Sync {
     this.#refresh()
   }
 
+  // Gibt die nächste Einreichung `{id, process, revision, change}` zurück,
+  // formuliert auf dem bestätigten Stand, oder `null`, solange eine
+  // Änderung unterwegs ist oder nichts wartet. Kein reines Nachsehen: Der
+  // Aufruf markiert die Änderung als unterwegs, und der Aufrufer muss sie
+  // abschicken. Erst `accepted` oder `rejected` mit ihrer Kennung oder ein
+  // voller Stand (`load`) gibt die nächste frei.
   nextSubmission() {
     if (this.#inFlight || this.#queue.length === 0) return null
 
