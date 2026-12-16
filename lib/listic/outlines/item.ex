@@ -39,12 +39,20 @@ defmodule Listic.Outlines.Item do
       die der Absender der Änderung erzeugt hat.
       """
 
-      accept [:id, :outline_id, :parent_id, :position, :text, :checked]
+      accept [:id, :outline_id, :parent_id, :position, :text, :checked, :deleted_at]
     end
 
     update :save do
       description "Schreibt den Stand eines Eintrags aus dem Listen-Prozess."
-      accept [:text, :checked, :parent_id, :position]
+      accept [:text, :checked, :parent_id, :position, :deleted_at]
+    end
+
+    destroy :purge do
+      description """
+      Entfernt Einträge endgültig, die länger gelöscht sind, als sie
+      wiederherstellbar bleiben. Wer sie entfernt, entfernt die Einträge
+      darunter im selben Aufruf mit.
+      """
     end
   end
 
