@@ -25,11 +25,27 @@ defmodule Listic.OutlineServerPropertyTest do
       target: non_negative_integer(),
       at: non_negative_integer(),
       length: integer(0..3),
-      insert: string([?a..?c, ?ä, 0x1F600..0x1F601], max_length: 3)
+      insert: string([?a..?c, ?ä, 0x1F600..0x1F601], max_length: 3),
+      cursor: one_of([constant(nil), cursor()])
     })
   end
 
-  property "zufällige Text-Änderungen mehrerer Verbindungen mit veralteten Revisionen" do
+  # Eine Cursor-Meldung als Zufallszahlen; `build_cursor/2` macht daraus eine
+  # Auswahl, die auf dem Stand ihrer Revision gültig ist. `empty` meldet
+  # einen leeren Cursor.
+  defp cursor do
+    fixed_map(%{
+      lag: integer(0..6),
+      target: non_negative_integer(),
+      anchor: non_negative_integer(),
+      head: non_negative_integer(),
+      empty: boolean()
+    })
+  end
+
+  # Der Beobachter meldet keinen Cursor; so enthält sein Strom alles, was den
+  # Stand des Prozesses ändert, auch die Cursor aller anderen Verbindungen.
+  property "zufällige Text-Änderungen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items
@@ -45,22 +61,39 @@ defmodule Listic.OutlineServerPropertyTest do
         Enum.reduce(rounds, %{0 => initial}, fn round, states ->
           revision = map_size(states) - 1
 
-          # In jeder Runde reicht jede beteiligte Verbindung eine Änderung ein,
-          # alle gleichzeitig; die Reihenfolge legt der Listen-Prozess fest.
-          round
-          |> Enum.zip(connections)
-          |> Enum.with_index()
-          |> Enum.each(fn {{edit, connection}, index} ->
-            base = max(revision - edit.lag, 0)
-            change = build_change(Map.fetch!(states, base), edit)
-            submit(connection, "#{revision}-#{index}", base, change)
-          end)
+          # In jeder Runde reicht jede beteiligte Verbindung eine Änderung ein
+          # und meldet danach wahlweise ihren Cursor, alle gleichzeitig; die
+          # Reihenfolge legt der Listen-Prozess fest.
+          reports =
+            round
+            |> Enum.zip(connections)
+            |> Enum.with_index()
+            |> Enum.map(fn {{edit, connection}, index} ->
+              base = max(revision - edit.lag, 0)
+              change = build_change(Map.fetch!(states, base), edit)
+              submit(connection, "#{revision}-#{index}", base, change)
+              report(connection, observer, edit.cursor, states, revision)
+            end)
 
-          Enum.reduce(1..length(round), states, fn _accepted, states ->
-            next = map_size(states)
-            assert {:accepted, %{revision: ^next, change: change}} = next_event(observer)
-            assert {:ok, state} = Sync.apply_change(Map.fetch!(states, next - 1), change)
-            Map.put(states, next, state)
+          events = length(round) + Enum.count(reports, & &1)
+
+          Enum.reduce(1..events, states, fn _event, states ->
+            current = map_size(states) - 1
+
+            states =
+              case next_event(observer) do
+                {:accepted, %{revision: revision, change: change}} ->
+                  assert revision == current + 1
+                  assert {:ok, state} = Sync.apply_change(Map.fetch!(states, current), change)
+                  Map.put(states, revision, state)
+
+                {:cursor, %{connection: connection, cursor: cursor}} ->
+                  state = State.put_cursor(Map.fetch!(states, current), connection, cursor)
+                  Map.put(states, current, state)
+              end
+
+            assert_valid_cursors(Map.fetch!(states, map_size(states) - 1))
+            states
           end)
         end)
 
@@ -71,6 +104,45 @@ defmodule Listic.OutlineServerPropertyTest do
 
       Enum.each([checker | connections], &stop_connection/1)
       flush_stream()
+    end
+  end
+
+  # Meldet den Cursor der Verbindung, außer beim Beobachter oder ohne
+  # Meldung. Gibt zurück, ob gemeldet wurde.
+  defp report(connection, observer, report, states, revision) do
+    if connection != observer and report do
+      base = max(revision - report.lag, 0)
+      report_cursor(connection, base, build_cursor(Map.fetch!(states, base), report))
+      true
+    else
+      false
+    end
+  end
+
+  defp build_cursor(_state, %{empty: true}), do: nil
+
+  defp build_cursor(state, report) do
+    targets = [:title | visible_items(state)]
+    target = Enum.at(targets, rem(report.target, length(targets)))
+    {:ok, text} = State.fetch_text(state, target)
+    boundaries = boundaries(text)
+
+    %{
+      target: target,
+      anchor: Enum.at(boundaries, rem(report.anchor, length(boundaries))),
+      head: Enum.at(boundaries, rem(report.head, length(boundaries)))
+    }
+  end
+
+  # Jeder Cursor zeigt auf eine gültige Stelle: in den Titel oder einen
+  # sichtbaren Eintrag, innerhalb des Texts und nicht mitten in ein Zeichen
+  # aus zwei UTF-16-Einheiten.
+  defp assert_valid_cursors(state) do
+    for {_connection, cursor} <- state.cursors do
+      assert cursor.target in [:title | visible_items(state)]
+      {:ok, text} = State.fetch_text(state, cursor.target)
+      assert cursor.anchor in boundaries(text)
+      assert cursor.head in boundaries(text)
     end
   end
 
