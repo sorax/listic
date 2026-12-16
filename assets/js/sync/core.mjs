@@ -80,6 +80,7 @@ import {
 import {
   applyDelta,
   isPlainObject,
+  joinDeltas,
   splitDelta,
   splitText,
   transformDeltas,
@@ -449,12 +450,33 @@ function transformCursors(state, target, delta) {
 // um dessen Stelle; bei gleicher Stelle gilt das für das früher eingereihte.
 // Das andere bleibt unverändert.
 //
+// Text an B und Verschmelzen von B in A: Die Text-Änderung zielt auf A,
+// versetzt um die Stelle; die Stelle wird an Text an A wie ein Cursor
+// umgerechnet, unabhängig davon, welche früher eingereiht ist. Teilen von B
+// an Verschmelzen von B in A: Das Teilen zielt auf A, versetzt um die Stelle
+// des Verschmelzens. Verschmelzen von B in A an Teilen von A: Das
+// Verschmelzen zielt auf den neuen Eintrag, seine Stelle sinkt um die Stelle
+// des Teilens. Verschmelzen von B in A an Verschmelzen von A in Z: Das
+// Verschmelzen zielt auf Z, versetzt um die Stelle des anderen.
+//
 // Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
 // Anwenden auf dem aktuellen Stand. Jedes übrige Paar bleibt unverändert.
 // Haken zwei denselben Eintrag um, gilt so der Wert der später eingereihten.
 export function transform(earlier, later) {
   if (earlier.type === "text" && later.type === "split") return [splitEdits(earlier, later), shiftSplit(later, earlier)]
   if (earlier.type === "split" && later.type === "text") return [shiftSplit(earlier, later), splitEdits(later, earlier)]
+
+  if (earlier.type === "text" && later.type === "merge") return [mergeEdits(earlier, later), shiftMerge(later, earlier)]
+  if (earlier.type === "merge" && later.type === "text") return [shiftMerge(earlier, later), mergeEdits(later, earlier)]
+  if (earlier.type === "split" && later.type === "merge") {
+    return [splitAtMerge(earlier, later), mergeAtSplit(later, earlier)]
+  }
+  if (earlier.type === "merge" && later.type === "split") {
+    return [mergeAtSplit(earlier, later), splitAtMerge(later, earlier)]
+  }
+  if (earlier.type === "merge" && later.type === "merge") {
+    return [mergeAtMerge(earlier, later), mergeAtMerge(later, earlier)]
+  }
 
   if (earlier.type === "split" && later.type === "split") {
     if (earlier.item !== later.item) return [earlier, later]
@@ -507,6 +529,47 @@ function shiftSplit(split, text) {
 // Stelle davor teilt.
 function splitBehind(split, other) {
   return {...split, item: other.new_item, position: split.position - other.position}
+}
+
+// Das Paar am verschmolzenen Eintrag zielt auf das Ziel, versetzt um die
+// Stelle. Trägt die Text-Änderung schon ein Paar für das Ziel, werden beide zu
+// einem Delta an dessen Platz: das für das Ziel, aufgefüllt bis zur Stelle,
+// dahinter das für den verschmolzenen Eintrag.
+function mergeEdits(text, {item, target, position}) {
+  const back = text.edits.find((edit) => edit.target === item)
+  if (!back) return text
+
+  const joined = text.edits.some((edit) => edit.target === target)
+  const edits = text.edits.flatMap((edit) => {
+    if (edit.target === target) return [{target, delta: joinDeltas(edit.delta, position, back.delta)}]
+    if (edit.target === item) return joined ? [] : [{target, delta: joinDeltas([], position, back.delta)}]
+    return [edit]
+  })
+
+  return {...text, edits}
+}
+
+function shiftMerge(merge, text) {
+  const edit = text.edits.find(({target}) => target === merge.target)
+  return edit ? {...merge, position: transformPosition(merge.position, edit.delta)} : merge
+}
+
+function splitAtMerge(split, merge) {
+  if (split.item !== merge.item) return split
+  return {...split, item: merge.target, position: split.position + merge.position}
+}
+
+// Eine Stelle unter 0 entsteht nur an Änderungen, von denen eine auf dem
+// gemeinsamen Stand nicht gilt; sie bleibt bei 0, damit die Fassung richtig
+// aufgebaut bleibt.
+function mergeAtSplit(merge, split) {
+  if (merge.target !== split.item) return merge
+  return {...merge, target: split.new_item, position: Math.max(merge.position - split.position, 0)}
+}
+
+function mergeAtMerge(merge, other) {
+  if (merge.target !== other.item) return merge
+  return {...merge, target: other.target, position: merge.position + other.position}
 }
 
 // Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am selben

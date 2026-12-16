@@ -163,6 +163,19 @@ defmodule Listic.Sync.Text do
     {front |> Enum.reverse() |> normalize(), back |> Enum.reverse() |> normalize()}
   end
 
+  @doc """
+  Fügt die Deltas zweier Texte zu einem Delta auf dem verbundenen Text
+  zusammen, wie Verschmelzen die Texte verbindet: `front` gilt auf dem
+  vorderen Text der Länge `position`, `back` auf dem hinteren. `front` wird
+  bis zur Position aufgefüllt, dahinter folgt `back`. Das Ergebnis hat die
+  Normalform von `quill-delta`, wie bei `transform/2`.
+  """
+  @spec join_deltas(delta(), non_neg_integer(), delta()) :: delta()
+  def join_deltas(front, position, back) do
+    consumed = front |> Enum.map(&(&1["retain"] || &1["delete"] || 0)) |> Enum.sum()
+    normalize(front ++ prepend([], "retain", max(position - consumed, 0)) ++ back)
+  end
+
   defp split_op(%{"insert" => _} = op, {front, back, offset}, position) do
     if offset <= position,
       do: {[op | front], back, offset},

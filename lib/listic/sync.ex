@@ -509,6 +509,30 @@ defmodule Listic.Sync do
       else: {earlier, split_behind(later, earlier)}
   end
 
+  # Text an B und Verschmelzen von B in A: Die Text-Änderung zielt auf A,
+  # versetzt um die Stelle; die Stelle wird an Text an A wie ein Cursor
+  # umgerechnet. Das gilt unabhängig davon, welche früher eingereiht ist.
+  def transform(%{"type" => "text"} = earlier, %{"type" => "merge"} = later),
+    do: {merge_edits(earlier, later), shift_merge(later, earlier)}
+
+  def transform(%{"type" => "merge"} = earlier, %{"type" => "text"} = later),
+    do: {shift_merge(earlier, later), merge_edits(later, earlier)}
+
+  # Teilen von B an Verschmelzen von B in A: Das Teilen zielt auf A, versetzt
+  # um die Stelle des Verschmelzens. Verschmelzen von B in A an Teilen von A:
+  # Das Verschmelzen zielt auf den neuen Eintrag, seine Stelle sinkt um die
+  # Stelle des Teilens.
+  def transform(%{"type" => "split"} = earlier, %{"type" => "merge"} = later),
+    do: {split_at_merge(earlier, later), merge_at_split(later, earlier)}
+
+  def transform(%{"type" => "merge"} = earlier, %{"type" => "split"} = later),
+    do: {merge_at_split(earlier, later), split_at_merge(later, earlier)}
+
+  # Verschmelzen von B in A an Verschmelzen von A in Z: Das Verschmelzen
+  # zielt auf Z, versetzt um die Stelle des anderen.
+  def transform(%{"type" => "merge"} = earlier, %{"type" => "merge"} = later),
+    do: {merge_at_merge(earlier, later), merge_at_merge(later, earlier)}
+
   # Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
   # Anwenden auf dem aktuellen Stand. Jedes übrige Paar bleibt deshalb
   # unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der
@@ -559,6 +583,71 @@ defmodule Listic.Sync do
   defp split_behind(split, other) do
     %{split | "item" => other["new_item"], "position" => split["position"] - other["position"]}
   end
+
+  # Das Paar am verschmolzenen Eintrag zielt auf das Ziel, versetzt um die
+  # Stelle. Trägt die Text-Änderung schon ein Paar für das Ziel, werden beide
+  # zu einem Delta an dessen Platz: das für das Ziel, aufgefüllt bis zur
+  # Stelle, dahinter das für den verschmolzenen Eintrag.
+  defp merge_edits(text, %{"item" => item, "target" => target, "position" => position}) do
+    case Enum.find(text["edits"], &(&1["target"] == item)) do
+      nil ->
+        text
+
+      %{"delta" => back} ->
+        joined? = Enum.any?(text["edits"], &(&1["target"] == target))
+
+        edits =
+          Enum.flat_map(text["edits"], fn
+            %{"target" => ^target, "delta" => front} ->
+              [%{"target" => target, "delta" => Text.join_deltas(front, position, back)}]
+
+            %{"target" => ^item} when joined? ->
+              []
+
+            %{"target" => ^item} ->
+              [%{"target" => target, "delta" => Text.join_deltas([], position, back)}]
+
+            edit ->
+              [edit]
+          end)
+
+        %{text | "edits" => edits}
+    end
+  end
+
+  defp shift_merge(merge, text) do
+    case Enum.find(text["edits"], &(&1["target"] == merge["target"])) do
+      nil -> merge
+      edit -> %{merge | "position" => Text.transform_position(merge["position"], edit["delta"])}
+    end
+  end
+
+  defp split_at_merge(%{"item" => item} = split, %{"item" => item} = merge),
+    do: %{split | "item" => merge["target"], "position" => split["position"] + merge["position"]}
+
+  defp split_at_merge(split, _merge), do: split
+
+  # Eine Stelle unter 0 entsteht nur an Änderungen, von denen eine auf dem
+  # gemeinsamen Stand nicht gilt; sie bleibt bei 0, damit die Fassung
+  # richtig aufgebaut bleibt.
+  defp merge_at_split(%{"target" => item} = merge, %{"item" => item} = split) do
+    %{
+      merge
+      | "target" => split["new_item"],
+        "position" => max(merge["position"] - split["position"], 0)
+    }
+  end
+
+  defp merge_at_split(merge, _split), do: merge
+
+  defp merge_at_merge(%{"target" => item} = merge, %{"item" => item} = other),
+    do: %{
+      merge
+      | "target" => other["target"],
+        "position" => merge["position"] + other["position"]
+    }
+
+  defp merge_at_merge(merge, _other), do: merge
 
   # Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am
   # selben Ziel um. `fun` bekommt das eigene und das fremde Delta.
