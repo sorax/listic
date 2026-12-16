@@ -1,6 +1,6 @@
 // Zufallssimulation: mehrere Sync-Module und ein Server-Modell aus denselben
-// zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen, Anlegen und
-// Verschieben, auch ungültiges), Einreichungen, Verarbeitung beim Server und
+// zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen, Anlegen,
+// Verschieben, auch ungültiges, und Abhaken), Einreichungen, Verarbeitung beim Server und
 // Zustellungen sind zufällig verzahnt; der Zufall hat einen festen Startwert
 // und kommt ohne weiteres Paket aus. Am Ende zeigt jedes Modul denselben
 // Stand wie das Server-Modell, der Nachweis aus ADR 0001.
@@ -10,9 +10,10 @@
 // geht oder springt: Die Annahme der eigenen Änderung lässt die Anzeige
 // unverändert. Abgelehnt wird Tippen nur, wenn es auf keinem Stand gilt, und
 // nur diese eine Eingabe, ohne gültiges Tippen daneben, oder wenn es in
-// einem eigenen Eintrag steht, dessen Anlegen abgelehnt wurde. Anlegen und
-// Verschieben dürfen scheitern, wenn eine andere Verschiebung ihren Platz
-// verändert hat oder sie einen Kreis schließen würden.
+// einem eigenen Eintrag steht, dessen Anlegen abgelehnt wurde; dasselbe gilt
+// für Abhaken. Anlegen und Verschieben dürfen scheitern, wenn eine andere
+// Verschiebung ihren Platz verändert hat oder sie einen Kreis schließen
+// würden.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
@@ -164,6 +165,14 @@ class Client {
     this.sync.move({item, parent, after: rand.pick([null, ...candidates])})
   }
 
+  // Ein Abhaken wie aus dem Hook: ein sichtbarer Eintrag bekommt den
+  // umgekehrten Wert dessen, was die Anzeige zeigt.
+  check(rand) {
+    const view = fromWire(this.sync.view())
+    const item = rand.pick(visibleItems(view))
+    this.sync.check({item, value: !view.items.get(item).checked})
+  }
+
   send() {
     const submission = this.sync.nextSubmission()
     if (!submission) return false
@@ -224,6 +233,7 @@ class Client {
 // Die Einträge, die eine Änderung nennt.
 function namedItems(change) {
   if (change.type === "text") return change.edits.map(({target}) => target)
+  if (change.type === "check") return [change.item]
   return [change.item, change.parent, change.after].filter((id) => id !== null)
 }
 
@@ -283,13 +293,14 @@ function simulate(seed) {
 
   for (let step = 0; step < STEPS; step++) {
     const client = rand.pick(clients)
-    const action = rand.int(10)
+    const action = rand.int(11)
 
     if (action < 2) client.type(rand)
     else if (action === 2) client.create(rand)
     else if (action === 3) client.move(rand)
-    else if (action < 6) client.send()
-    else if (action < 8) client.arrive()
+    else if (action === 4) client.check(rand)
+    else if (action < 7) client.send()
+    else if (action < 9) client.arrive()
     else client.receive()
 
     assertCursorInText(client)
@@ -330,6 +341,10 @@ describe("Zufallssimulation", () => {
       assert.ok(
         server.history.some((change) => change.type === "move"),
         "der Server hat kein Verschieben angenommen",
+      )
+      assert.ok(
+        server.history.some((change) => change.type === "check"),
+        "der Server hat kein Abhaken angenommen",
       )
       assertTree(server.state)
       for (const client of clients) {

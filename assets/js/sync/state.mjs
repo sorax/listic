@@ -87,6 +87,13 @@ export function putText(state, target, text) {
   return {...state, items}
 }
 
+// Setzt abgehakt am Eintrag `id`, den es geben muss, auf `value`.
+export function putChecked(state, id, value) {
+  const items = new Map(state.items)
+  items.set(id, {...items.get(id), checked: value})
+  return {...state, items}
+}
+
 // Fügt einen leeren Eintrag `id` unter `parent` ein (`null` für die oberste
 // Ebene): direkt hinter `after`, ohne Vorgänger (`null`) als ersten. Der
 // Vorgänger muss ein Unter-Eintrag von `parent` sein.

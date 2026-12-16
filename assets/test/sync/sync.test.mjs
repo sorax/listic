@@ -337,6 +337,86 @@ describe("Verschieben", () => {
   })
 })
 
+function checkChange(item, value) {
+  return {type: "check", item, value}
+}
+
+// Abgehakt je Eintrag in der Anzeige, als Baum wie `ids`.
+function checks(items) {
+  return items.map((item) =>
+    item.children.length > 0 ? [item.checked, checks(item.children)] : item.checked,
+  )
+}
+
+describe("Abhaken", () => {
+  test("ein eigenes Abhaken erscheint sofort nur am Eintrag selbst und geht hinaus; der eigene Cursor bleibt, wo er war", () => {
+    const sync = loaded([{id: "a", text: "Milch", children: [{id: "b", text: "Brot"}]}], {revision: 3})
+    sync.select({target: "a", anchor: 1, head: 4})
+
+    sync.check({item: "a", value: true})
+
+    assert.deepEqual(checks(sync.view().items), [[true, [false]]])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 1, head: 4})
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 3,
+      change: checkChange("a", true),
+    })
+  })
+
+  test("ein fehlerhaft aufgebautes Abhaken wirft und kommt nicht in die Warteschlange", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    assert.throws(() => sync.check({item: "a", value: "ja"}), TypeError)
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("hakt ein anderer denselben Eintrag früher eingereiht um, gilt danach der eigene, später eingereihte Wert", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    const submission = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "other-1", change: checkChange("a", false), sender: OTHER})
+    assert.deepEqual(checks(sync.view().items), [true])
+
+    sync.accepted({revision: 2, id: submission.id, change: submission.change, sender: OWN})
+    assert.deepEqual(checks(sync.view().items), [true])
+  })
+
+  test("hakt ein anderer denselben Eintrag später eingereiht um, gilt danach sein Wert", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    const submission = sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: submission.id, change: submission.change, sender: OWN})
+    sync.accepted({revision: 2, id: "other-1", change: checkChange("a", false), sender: OTHER})
+
+    assert.deepEqual(checks(sync.view().items), [false])
+  })
+
+  test("ein fremdes Abhaken des eigenen Eintrags lässt den eigenen Cursor stehen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select({target: "a", anchor: 2, head: 2})
+
+    sync.accepted({revision: 1, id: "other-1", change: checkChange("a", true), sender: OTHER})
+
+    assert.deepEqual(checks(sync.view().items), [true])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 2, head: 2})
+  })
+
+  test("Tippen im Eintrag, solange sein Abhaken wartet, bleibt erhalten und geht danach hinaus", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+
+    assert.deepEqual(sync.view().items.map(({text, checked}) => [text, checked]), [["Milch!", true]])
+    const first = sync.nextSubmission()
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 5}, {insert: "!"}]))
+  })
+})
+
 describe("Ablehnung", () => {
   test("die Anzeige zeigt die abgelehnte Änderung nicht mehr, und die übrigen wartenden werden weiter eingereicht", () => {
     const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}], {revision: 5})

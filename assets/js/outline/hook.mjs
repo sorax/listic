@@ -14,6 +14,10 @@
 // Eintrag wandern ↑ und ↓ erst durch dessen Zeilen; das übernimmt der
 // Browser. Ebenso entscheidet `keys.mjs`, wohin Tab, Shift+Tab, Alt+↑ und
 // Alt+↓ einen Eintrag verschieben. Tab trägt den Fokus nie aus der Liste.
+// Strg/Cmd+Enter hakt den Eintrag des Cursors ab oder entfernt den Haken,
+// wie `keys.mjs` es sagt; der Cursor bleibt dabei stehen. Einen abgehakten
+// Eintrag zeichnet er durchgestrichen, nur ihn selbst, nicht seine
+// Unter-Einträge.
 //
 // Ändert sich die Struktur, lässt er die Elemente bestehender Einträge
 // stehen und fügt nur hinzu, entfernt oder versetzt, was sich geändert hat.
@@ -29,13 +33,16 @@
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
-import {enterAction, moveAction, neighborTarget} from "./keys.mjs"
+import {checkAction, enterAction, moveAction, neighborTarget} from "./keys.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
 
 // Eingaben, die keinen Zeilenumbruch und keine Formatierung erzeugen dürfen.
 const BLOCKED_INPUT = /^(insertParagraph|insertLineBreak|format)/
+
+// Wie ein abgehakter Eintrag aussieht.
+const CHECKED_CLASSES = ["line-through", "text-zinc-500", "decoration-zinc-400"]
 
 export const Outline = {
   mounted() {
@@ -107,14 +114,16 @@ export const Outline = {
 
       const ready = this.composing === null
       const plain = !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+      const command = (event.ctrlKey || event.metaKey) && !(event.shiftKey || event.altKey)
       const onlyAlt = event.altKey && !(event.shiftKey || event.ctrlKey || event.metaKey)
       const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
 
-      // Enter erzeugt nie einen Zeilenumbruch; nur ohne Zusatztaste tut es
-      // etwas.
+      // Enter erzeugt nie einen Zeilenumbruch; ohne Zusatztaste legt es an
+      // oder springt, mit Strg oder Cmd hakt es ab.
       if (event.key === "Enter") {
         event.preventDefault()
         if (plain && ready) this.enter()
+        else if (command && ready) this.check()
       } else if (event.key === "Tab" && !(event.altKey || event.ctrlKey || event.metaKey)) {
         // Tab bleibt in der Liste, auch wo es nichts verschiebt.
         event.preventDefault()
@@ -180,6 +189,21 @@ export const Outline = {
 
     this.render()
     this.focusCursor()
+    this.submit()
+  },
+
+  // Strg/Cmd+Enter: hakt den Eintrag des Cursors ab oder entfernt den Haken,
+  // wie `checkAction` es sagt. Text und Auswahl im Element bleiben, wie sie
+  // sind.
+  check() {
+    if (!this.connection.joined) return
+
+    this.readSelection()
+    const action = checkAction(this.sync.view(), this.sync.cursor())
+    if (!action) return
+
+    this.sync.check(action)
+    this.render()
     this.submit()
   },
 
@@ -331,8 +355,10 @@ export const Outline = {
     }
 
     this.texts = textsOf(view)
+    const checked = checkedOf(view)
 
     for (const [target, element] of this.elements) {
+      for (const name of CHECKED_CLASSES) element.classList.toggle(name, checked.has(target))
       if (target === this.composing) continue
 
       const text = this.texts.get(target)
@@ -671,4 +697,20 @@ function textsOf(view) {
 
   visit(view.items)
   return texts
+}
+
+// Die sichtbaren Einträge, die abgehakt sind.
+function checkedOf(view) {
+  const checked = new Set()
+
+  const visit = (items) => {
+    for (const item of items) {
+      if (item.deleted) continue
+      if (item.checked) checked.add(item.id)
+      visit(item.children)
+    }
+  }
+
+  visit(view.items)
+  return checked
 }

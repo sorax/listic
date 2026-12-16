@@ -18,7 +18,8 @@ defmodule Listic.OutlineServerPropertyTest do
 
   @observer %Editor{id: "e-dave", name: "Dave", color: "#9333ea"}
 
-  # Eine Text-Änderung, ein Anlegen oder ein Verschieben als Zufallszahlen;
+  # Eine Text-Änderung, ein Anlegen, ein Verschieben oder ein Abhaken als
+  # Zufallszahlen;
   # `build_change/2` macht daraus eine Änderung auf dem Stand ihrer Revision.
   # `lag` sagt, wie viele Revisionen sie hinter der aktuellen formuliert ist.
   # Text-Änderungen und Anlegen gelten auf diesem Stand. Ein Anlegen kommt
@@ -27,13 +28,22 @@ defmodule Listic.OutlineServerPropertyTest do
   # Verschieben wählt Eintrag, Elternteil (`parent`) und Vorgänger (`after`)
   # unter den sichtbaren Einträgen frei und kann deshalb einen Kreis schließen;
   # mit `stray` kommt der Vorgänger auch von einem anderen Elternteil.
+  # Abhaken setzt einen sichtbaren Eintrag auf `value`, auch auf den Wert, den
+  # er schon hat.
   defp edit do
     fixed_map(%{
-      kind: frequency([{3, constant(:text)}, {1, constant(:create)}, {2, constant(:move)}]),
+      kind:
+        frequency([
+          {3, constant(:text)},
+          {1, constant(:create)},
+          {2, constant(:move)},
+          {1, constant(:check)}
+        ]),
       place: member_of([:after, :first_child, :first]),
       parent: non_negative_integer(),
       after: non_negative_integer(),
       stray: frequency([{4, constant(false)}, {1, constant(true)}]),
+      value: boolean(),
       lag: integer(0..6),
       target: non_negative_integer(),
       at: non_negative_integer(),
@@ -59,7 +69,7 @@ defmodule Listic.OutlineServerPropertyTest do
   # Der Beobachter reicht nichts ein und meldet keinen Cursor; so enthält sein
   # Strom alles, was den Stand des Prozesses ändert, auch die Cursor aller
   # anderen Verbindungen.
-  property "zufällige Text-Änderungen, Anlegen, Verschieben und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
+  property "zufällige Text-Änderungen, Anlegen, Verschieben, Abhaken und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items
@@ -205,6 +215,10 @@ defmodule Listic.OutlineServerPropertyTest do
         else: state.children |> Map.get(parent, []) |> Enum.reject(&State.deleted?(state, &1))
 
     move(item, parent, pick([nil | candidates], edit.after))
+  end
+
+  defp build_change(state, %{kind: :check} = edit) do
+    check_item(pick(visible_items(state), edit.target), edit.value)
   end
 
   defp build_change(state, edit) do

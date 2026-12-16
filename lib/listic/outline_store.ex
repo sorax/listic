@@ -7,7 +7,7 @@ defmodule Listic.OutlineStore do
   über `load/1` und schreibt über `save/4`.
 
   Geschrieben wird je Eintrag, was `item_record/3` von ihm festhält: Text,
-  Elternteil und Platz unter den Geschwistern. Änderungen an anderen Angaben
+  abgehakt, Elternteil und Platz unter den Geschwistern. Änderungen an anderen Angaben
   eines Eintrags ergänzen dort ihr Feld.
   """
 
@@ -119,6 +119,12 @@ defmodule Listic.OutlineStore do
   # Was die Datenbank von einem Eintrag festhält.
   defp item_record(state, positions, id) do
     item = Map.fetch!(state.items, id)
-    %{text: item.text, parent_id: item.parent, position: Map.fetch!(positions, id)}
+
+    %{
+      text: item.text,
+      checked: item.checked,
+      parent_id: item.parent,
+      position: Map.fetch!(positions, id)
+    }
   end
 end
