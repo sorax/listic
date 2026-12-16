@@ -153,6 +153,28 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
     end)
   end
 
+  test "eine Verbindung mit Cursor kommt mit seiner JSON-Form aus dem Strom",
+       %{conn: conn, outline: outline, item: item} do
+    conn
+    |> visit(~p"/listen/#{outline.id}")
+    |> with_view(fn view ->
+      join(view)
+
+      for {target, wire_target} <- [{:title, "title"}, {item, item}] do
+        cursor = %{target: target, anchor: 1, head: 3}
+        connection = %{id: "c-carol", editor: @carol, cursor: cursor}
+        send(view.pid, {Listic.OutlineServer, outline.id, {:joined, connection}})
+
+        assert %{
+                 "type" => "joined",
+                 "connection" => %{
+                   "cursor" => %{"target" => ^wire_target, "anchor" => 1, "head" => 3}
+                 }
+               } = next_push(view)
+      end
+    end)
+  end
+
   # Das nächste Ereignis, das die LiveView an den Hook schickt.
   defp next_push(%{proxy: {ref, _topic, _pid}}) do
     assert_receive {^ref, {:push_event, "stream", payload}}
