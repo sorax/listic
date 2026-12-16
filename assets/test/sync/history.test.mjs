@@ -725,3 +725,59 @@ describe("ein Schritt entfällt, der eine fremde Änderung überschreiben würde
     assert.deepEqual(tree(sync), [["a", "Milch", true]])
   })
 })
+
+describe("teilweise angenommene Schritte", () => {
+  test("lehnt der Server eine Änderung mitten in einem Schritt ab, gehen die übrigen nicht hinaus, und der Gegenschritt enthält nur das Angenommene", () => {
+    const {sync} = loaded([{id: "a", text: "Milch", children: [{id: B, text: "Brot", checked: true}]}])
+    sync.merge({item: B, target: "a", position: 5})
+    drain(sync)
+
+    sync.undo()
+    const split = sync.nextSubmission()
+    assert.deepEqual(split.change, {type: "split", item: "a", position: 5, new_item: B})
+    sync.accepted({revision: 2, id: split.id, change: split.change, sender: OWN})
+    const move = sync.nextSubmission()
+    assert.equal(move.change.type, "move")
+    sync.rejected({id: move.id})
+
+    assert.equal(sync.nextSubmission(), null)
+    assert.deepEqual(tree(sync), [["a", "Milch", false], [B, "Brot", false]])
+
+    assert.equal(sync.redo(), true)
+    assert.deepEqual(drain(sync), [{type: "merge", item: B, target: "a", position: 5}])
+    assert.deepEqual(tree(sync), [["a", "MilchBrot", false]])
+  })
+
+  test("wurde von einem Rückgängig nichts angenommen, entfällt der Gegenschritt, auch wenn die ursprüngliche Änderung abgelehnt wurde", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}])
+    sync.check({item: "a", value: true})
+    drain(sync)
+    sync.create({parent: null, after: "a"})
+    const create = sync.nextSubmission()
+    sync.undo()
+
+    sync.rejected({id: create.id})
+    sync.rejected({id: sync.nextSubmission().id})
+
+    assert.equal(sync.redo(), false)
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(drain(sync), [{type: "check", item: "a", value: false}])
+  })
+
+  test("wurde von einem Wiederholen nichts angenommen, entfällt der Schritt, und das nächste Rückgängig nimmt den Schritt davor", () => {
+    const {sync} = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    sync.check({item: "b", value: true})
+    sync.check({item: "a", value: true})
+    sync.undo()
+    drain(sync)
+
+    sync.redo()
+    const redo = sync.nextSubmission()
+    foreign(sync, 4, {type: "delete", item: "a", replacement: uuid(300)})
+    sync.rejected({id: redo.id})
+
+    assert.equal(sync.redo(), false)
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(drain(sync), [{type: "check", item: "b", value: false}])
+  })
+})

@@ -395,21 +395,26 @@ export class Sync {
   // hinaus. Eine Ablehnung mit einer anderen Kennung, etwa für eine
   // Einreichung, die ein voller Stand verworfen hat, wird ignoriert.
   //
-  // War sie eine gewöhnliche eigene Änderung, verschwindet ihre Umkehrung
-  // aus dem Verlauf, und ein Schritt, der nur aus ihr bestand, mit ihr. Von
-  // einem Tipp-Schritt, dessen übriges Tippen angenommen ist oder noch
-  // wartet, bleibt dieses Tippen. Ältere Schritte bleiben, wie sie sind, weil
-  // sie nie gegolten hat. Jüngere Schritte und die wiederholbaren sind mit ihr
-  // formuliert und werden wie die wartenden Änderungen ohne sie formuliert
-  // (`#withdraw`). Gehört sie zu einem Rückgängig oder Wiederholen, bleibt
-  // der Verlauf, wie er ist.
+  // Ihre Umkehrung verschwindet aus dem Verlauf (`#forget`), und ein
+  // Schritt, der nur aus ihr bestand, mit ihr. Von einem Tipp-Schritt, dessen
+  // übriges Tippen angenommen ist oder noch wartet, bleibt dieses Tippen.
+  //
+  // Gehört sie zu einem Rückgängig oder Wiederholen, gehen die übrigen
+  // Änderungen dieses Schritts nicht mehr hinaus und verschwinden ebenso.
+  // Was davor angenommen wurde, bleibt bestehen und bildet allein den
+  // Gegenschritt; wurde nichts angenommen, entfällt er.
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
     const entry = this.#queue.shift()
     this.#inFlight = false
-    const inverse = this.#withdraw(entry)
-    this.#forget(entry.id, inverse)
+    this.#forget(entry.id, this.#withdraw(entry))
+
+    while (entry.replay && this.#queue[0]?.replay === entry.replay) {
+      const rest = this.#queue.shift()
+      this.#forget(rest.id, this.#withdraw(rest))
+    }
+
     this.#refresh()
   }
 
@@ -489,8 +494,10 @@ export class Sync {
   }
 
   // Reicht die Änderungen des jüngsten Schritts aus `from` ein und legt
-  // ihre Umkehrung als Schritt auf `to`. Aufeinanderfolgende Text-Änderungen,
-  // etwa die eines Tipp-Schritts, gehen als eine hinaus. Der eigene Cursor
+  // ihre Umkehrung als Schritt auf `to`, je Änderung mit der Kennung ihrer
+  // Einreichung; die Einreichungen tragen den Schritt als gemeinsame Marke
+  // `replay` (`rejected`). Aufeinanderfolgende Text-Änderungen, etwa die
+  // eines Tipp-Schritts, gehen als eine hinaus. Der eigene Cursor
   // steht danach bei Text an der Stelle der Änderung; sonst wird er an den
   // Änderungen umgerechnet und rückt, wenn sein Eintrag verschwindet, wie
   // nach eigenem Löschen nach oben.
@@ -499,23 +506,27 @@ export class Sync {
     if (!step) return false
 
     this.#typing = null
-    const counter = []
+    const counter = {changes: [], owners: []}
 
     for (const change of composeTextRuns(step.changes)) {
+      const id = this.#newId()
       const before = this.#display
       const inverse = inverseOf(change, before, this.#newItemId)
-      if (inverse) counter.unshift(...inverse)
+      if (inverse) {
+        counter.changes.unshift(...inverse)
+        counter.owners.unshift(...inverse.map(() => id))
+      }
 
       const cursor = this.#cursor
       if (change.type === "text") this.#cursor = endOfText(change)
       else if (cursor) this.#cursor = transformCursor(cursor, change, before)
 
-      this.#queue.push({id: this.#newId(), change, replay: true})
+      this.#queue.push({id, change, replay: step})
       this.#refresh()
       if (cursor && this.#cursor === null && change.type === "delete") this.#placeAfterDelete(before, change.item)
     }
 
-    if (counter.length > 0) to.push({changes: counter, owners: counter.map(() => null)})
+    if (counter.changes.length > 0) to.push(counter)
     this.#cursorUnreported = true
     return true
   }
@@ -753,34 +764,40 @@ export class Sync {
     return inverse
   }
 
-  // Nimmt die Änderungen, die die abgelehnte Änderung mit der Kennung
-  // `owner` umkehren, aus den rückgängig machbaren Schritten; ein Schritt ohne
-  // Änderungen entfällt. Weil sie zuletzt in ihre Einreichung einging, folgen
-  // sie im Verlauf aufeinander. Die Änderungen nach ihnen, auch im selben
-  // Tipp-Schritt, und die wiederholbaren Schritte werden an der Umkehrung
-  // `inverse` der Änderung nachgezogen, wie an einer fremden Änderung;
-  // `inverse` ist auf dem bisher angezeigten Stand formuliert. Die Änderungen
-  // vor ihnen sind auf dem Stand formuliert, den sie hinterlassen, also schon
-  // ohne die abgelehnte. Steht keine solche Änderung mehr im Verlauf, etwa
-  // weil ihr Schritt schon rückgängig gemacht ist, bleibt alles, wie es ist.
+  // Nimmt die Änderungen, die die zurückgezogene eigene Änderung mit der
+  // Kennung `owner` umkehren, aus beiden Stapeln; ein Schritt ohne Änderungen
+  // entfällt. Weil sie zuletzt in ihre Einreichung einging, folgen sie im
+  // Verlauf aufeinander. Die Änderungen vor ihnen im Stapel, auch im selben
+  // Schritt, und der ganze andere Stapel werden an der Umkehrung `inverse`
+  // der Änderung nachgezogen, wie an einer fremden Änderung; `inverse` ist
+  // auf dem bisher angezeigten Stand formuliert. Die Änderungen nach ihnen
+  // sind auf dem Stand formuliert, den sie hinterlassen, also schon ohne die
+  // zurückgezogene. Ist ihr Schritt schon rückgängig gemacht, wird so auch
+  // dessen Gegenschritt ohne sie formuliert.
   #forget(owner, inverse) {
     const owned = (step) => step.owners.includes(owner)
-    if (!this.#undoable.some(owned)) return
 
     if (inverse !== null) {
       passThroughSteps([inverse], this.#undoable, {until: owner})
-      passThroughSteps([inverse], this.#redoable)
+      passThroughSteps([inverse], this.#redoable, {until: owner})
     }
 
     if (this.#typing && owned(this.#typing.step)) this.#typing = null
 
-    for (const step of this.#undoable.filter(owned)) {
-      const kept = step.owners.map((other) => other !== owner)
-      step.changes = step.changes.filter((_, index) => kept[index])
-      step.owners = step.owners.filter((_, index) => kept[index])
-    }
+    const without = (steps) =>
+      steps
+        .map((step) => {
+          if (!owned(step)) return step
+          const kept = step.owners.map((other) => other !== owner)
+          return {
+            changes: step.changes.filter((_, index) => kept[index]),
+            owners: step.owners.filter((_, index) => kept[index]),
+          }
+        })
+        .filter((step) => step.changes.length > 0)
 
-    this.#undoable = this.#undoable.filter((step) => step.changes.length > 0)
+    this.#undoable = without(this.#undoable)
+    this.#redoable = without(this.#redoable)
   }
 
   // Die Umkehrung einer abgelehnten eigenen Änderung auf dem bestätigten
