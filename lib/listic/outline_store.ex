@@ -6,12 +6,15 @@ defmodule Listic.OutlineStore do
   Ash-Ressourcen in `Listic.Outlines`. Der Listen-Prozess lädt beim Start
   über `load/1` und schreibt über `save/4`.
 
-  Geschrieben wird je Eintrag, was `item_record/2` von ihm festhält: Text,
+  Geschrieben wird je Eintrag, was `item_record/3` von ihm festhält: Text,
   Elternteil und Platz unter den Geschwistern. Änderungen an anderen Angaben
   eines Eintrags ergänzen dort ihr Feld.
   """
 
+  require Ash.Query
+
   alias Listic.Outlines
+  alias Listic.Outlines.Item
   alias Listic.Sync.State
 
   @doc """
@@ -44,6 +47,19 @@ defmodule Listic.OutlineStore do
       )
 
     State.new(outline.title, items)
+  end
+
+  @doc """
+  Prüft, ob ein Eintrag mit dieser ID in irgendeiner Liste geschrieben ist,
+  auch als gelöschter. Die ID eines Eintrags ist über alle Listen eindeutig.
+
+  Fehler beim Lesen werden ausgelöst.
+  """
+  @spec item_id_taken?(String.t()) :: boolean()
+  def item_id_taken?(id) do
+    Item
+    |> Ash.Query.filter(id == ^id)
+    |> Ash.exists?()
   end
 
   @doc """

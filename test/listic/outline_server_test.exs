@@ -270,6 +270,35 @@ defmodule Listic.OutlineServerTest do
       assert next_event(bob) == accepted(1, "k3", change, alice, @alice)
     end
 
+    test "ein Anlegen mit der ID eines Eintrags einer anderen Liste wird abgelehnt, und die Liste bleibt speicherbar" do
+      other = Outlines.create_outline!()
+      [taken] = Outlines.get_outline!(other.id, load: [:items]).items
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, create(taken.id, nil, nil))
+      assert next_event(alice) == {:rejected, %{id: "k1", reason: :id_taken}}
+
+      change = create(Ecto.UUID.generate(), nil, nil)
+      submit(alice, "k2", 0, change)
+      assert next_event(alice) == accepted(1, "k2", change, alice, @alice)
+    end
+
+    test "ein Anlegen mit einer ID, die eine andere Liste eben angelegt und noch nicht geschrieben hat, wird abgelehnt" do
+      first = Outlines.create_outline!()
+      second = Outlines.create_outline!()
+      alice = connect(first.id, @alice)
+      bob = connect(second.id, @bob)
+
+      id = Ecto.UUID.generate()
+      change = create(id, nil, nil)
+      submit(alice, "a1", 0, change)
+      assert next_event(alice) == accepted(1, "a1", change, alice, @alice)
+
+      submit(bob, "b1", 0, change)
+      assert next_event(bob) == {:rejected, %{id: "b1", reason: :id_taken}}
+    end
+
     test "eine fehlerhaft aufgebaute Änderung wird abgelehnt und bringt den Prozess nicht zum Absturz" do
       outline = Outlines.create_outline!()
       alice = connect(outline.id, @alice)
