@@ -79,10 +79,10 @@ export class Sync {
   // der jüngste zuletzt. Ein Schritt `{changes, owners}` hält die Änderungen,
   // die Rückgängig oder Wiederholen der Reihe nach einreicht, und je Änderung
   // die Kennung der eigenen Änderung, deren Umkehrung sie ist, auch einer aus
-  // Rückgängig oder Wiederholen. Ein Tipp-Schritt, dessen Tippen in mehreren Einreichungen
-  // hinausgeht, hält je Einreichung eine Änderung. Der jüngste Schritt ist
-  // auf dem angezeigten Stand formuliert, jeder ältere auf dem Stand, den der
-  // nächstjüngere hinterlässt.
+  // Rückgängig oder Wiederholen. Ein Tipp-Schritt, dessen Tippen in mehreren
+  // Einreichungen hinausgeht, hält je Einreichung eine Änderung. Der jüngste
+  // Schritt ist auf dem angezeigten Stand formuliert, jeder ältere auf dem
+  // Stand, den der nächstjüngere hinterlässt.
   #undoable = []
   #redoable = []
   // Das Tippen, das den jüngsten Schritt bildet, `{step, target, at}`, oder
@@ -776,8 +776,9 @@ export class Sync {
   // der Änderung nachgezogen, wie an einer fremden Änderung; `inverse` ist
   // auf dem bisher angezeigten Stand formuliert. Die Änderungen nach ihnen
   // sind auf dem Stand formuliert, den sie hinterlassen, also schon ohne die
-  // zurückgezogene. Ist ihr Schritt schon rückgängig gemacht, wird so auch
-  // dessen Gegenschritt ohne sie formuliert.
+  // zurückgezogene. Steht keine solche Änderung mehr im Verlauf, etwa weil
+  // ihr Schritt schon rückgängig gemacht ist oder entfallen ist, werden beide
+  // Stapel ganz nachgezogen.
   #forget(owner, inverse) {
     const owned = (step) => step.owners.includes(owner)
 
