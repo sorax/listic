@@ -132,6 +132,19 @@ export class Sync {
     this.#refresh()
   }
 
+  // Setzt abgehakt am Eintrag `item` auf `value`; der Hook schickt den
+  // umgekehrten Wert dessen, was die Anzeige zeigt. Der eigene Cursor bleibt,
+  // wo er ist. Wirft einen `TypeError`, wenn die Änderung fehlerhaft
+  // aufgebaut ist. Wie bei `edit` entscheidet allein der Server, ob das
+  // Abhaken gilt.
+  check({item, value}) {
+    const change = {type: "check", item, value}
+    if (!wellFormed(change)) throw new TypeError("Abhaken ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#refresh()
+  }
+
   // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie
   // fremde. Steht `id` vorn in der Warteschlange, ist es die eigene, die
   // unterwegs war; jede andere gilt als fremd und wird durch die
