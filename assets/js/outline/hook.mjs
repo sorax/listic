@@ -97,6 +97,9 @@ export const Outline = {
     // Ob gerade Elemente versetzt werden; der Fokus, den sie dabei verlieren,
     // ist keine Auswahl des Bearbeiters.
     this.reconciling = false
+    // Ob ein Rückgängig oder Wiederholen des Browsers in diesem Ereignis schon
+    // beim `beforeinput` ausgeführt wurde.
+    this.historyDone = false
     this.overlay = createOverlay()
 
     this.handleEvent("stream", (event) => this.receive(event))
@@ -154,6 +157,9 @@ export const Outline = {
       if (history) {
         event.preventDefault()
         if (this.composing === null) this.history(history)
+        // Bis die Aufgabe des Ereignisses endet, gilt es als ausgeführt.
+        this.historyDone = true
+        setTimeout(() => (this.historyDone = false))
       } else if (BLOCKED_INPUT.test(event.inputType)) {
         event.preventDefault()
       }
@@ -203,10 +209,14 @@ export const Outline = {
     this.el.addEventListener("input", (event) => {
       if (event.isComposing || this.composing !== null) return
 
-      // Ein Rückgängig des Browsers, das sich nicht abfangen ließ, hat das
-      // Sync-Modul schon ausgeführt; sein Text gilt nicht.
-      if (historyInputAction(event.inputType)) this.render()
-      else this.read(targetOf(event.target))
+      // Ein Rückgängig des Browsers, das sich nicht abfangen ließ, gilt nicht;
+      // stattdessen führt das Sync-Modul seines aus, wenn es das nicht schon
+      // beim `beforeinput` getan hat, und die Anzeige ersetzt den Text.
+      const history = historyInputAction(event.inputType)
+
+      if (!history) this.read(targetOf(event.target))
+      else if (this.historyDone) this.render()
+      else this.history(history)
     })
 
     this.el.addEventListener("compositionstart", (event) => {
