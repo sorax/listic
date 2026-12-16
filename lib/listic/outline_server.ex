@@ -35,13 +35,13 @@ defmodule Listic.OutlineServer do
   ## Neue IDs
 
   Die ID eines Eintrags ist über alle Listen eindeutig, weil sie in der
-  Datenbank der Primärschlüssel ist. Ein Anlegen, und ein Löschen, das den
-  Ersatz-Eintrag anlegt, nimmt der Listen-Prozess deshalb nur an, wenn die
-  neue ID weder in seinem Stand noch in der Datenbank vergeben ist und kein
-  anderer Listen-Prozess sie schon angenommen hat; sonst lehnt er es mit
-  `:id_taken` ab. Dafür trägt er jede ID, die er annimmt, bis zu seinem Ende
-  in `Listic.ItemIdRegistry` ein. So kann eine neue ID das Schreiben seiner
-  Liste nicht dauerhaft scheitern lassen.
+  Datenbank der Primärschlüssel ist. Ein Anlegen, ein Teilen und ein
+  Löschen, das den Ersatz-Eintrag anlegt, nimmt der Listen-Prozess deshalb
+  nur an, wenn die neue ID weder in seinem Stand noch in der Datenbank
+  vergeben ist und kein anderer Listen-Prozess sie schon angenommen hat;
+  sonst lehnt er es mit `:id_taken` ab. Dafür trägt er jede ID, die er
+  annimmt, bis zu seinem Ende in `Listic.ItemIdRegistry` ein. So kann eine
+  neue ID das Schreiben seiner Liste nicht dauerhaft scheitern lassen.
 
   ## Speichern
 
@@ -424,8 +424,8 @@ defmodule Listic.OutlineServer do
   # schreibt, bevor er endet, also fehlt eine ID nie in beiden zugleich.
   #
   # Neu sind die IDs, die der Stand nach der Änderung mehr hat als vorher:
-  # die eines Anlegens und die Ersatz-ID eines Löschens, wenn der
-  # Ersatz-Eintrag entsteht.
+  # die eines Anlegens, die neue ID eines Teilens und die Ersatz-ID eines
+  # Löschens, wenn der Ersatz-Eintrag entsteht.
   defp claim_new_ids(server, state) do
     state.items
     |> Map.keys()
