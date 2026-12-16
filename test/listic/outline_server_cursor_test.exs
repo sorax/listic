@@ -161,6 +161,39 @@ defmodule Listic.OutlineServerCursorTest do
              }
     end
 
+    test "verschiebt jemand den Eintrag eines Cursors oder einen darüber, bleibt der Cursor in seinem Eintrag",
+         %{outline: outline, item: item, alice: alice, bob: bob} do
+      [above, below] = for _ <- 1..2, do: Ecto.UUID.generate()
+      submit(bob, "b1", 0, create(above, nil, nil))
+      submit(bob, "b2", 1, create(below, item, nil))
+      submit(bob, "b3", 2, insert(below, 0, "Brot"))
+
+      for revision <- 1..3, connection <- [alice, bob] do
+        assert {:accepted, %{revision: ^revision}} = next_event(connection)
+      end
+
+      report_cursor(alice, 3, %{target: below, anchor: 1, head: 3})
+      assert {:cursor, _alice} = next_event(bob)
+
+      # Erst der Eintrag selbst, dann der Eintrag darüber, gemeldet auf Revision 3.
+      submit(bob, "b4", 3, move(below, nil, item))
+      submit(bob, "b5", 4, move(item, above, nil))
+
+      for revision <- 4..5, connection <- [alice, bob] do
+        assert {:accepted, %{revision: ^revision}} = next_event(connection)
+      end
+
+      carol = connect(outline.id, @carol)
+      assert carol.joined.state.cursors[alice.joined.connection] == cursor(below, 1, 3)
+      assert {:joined, _carol} = next_event(bob)
+
+      report_cursor(alice, 3, %{target: below, anchor: 2, head: 2})
+
+      assert next_event(bob) ==
+               {:cursor,
+                %{connection: alice.joined.connection, cursor: cursor(below, 2, 2), revision: 5}}
+    end
+
     test "geht eine Verbindung, ist ihr Cursor weg",
          %{outline: outline, item: item, alice: alice, bob: bob} do
       report_cursor(bob, 0, %{target: item, anchor: 0, head: 0})

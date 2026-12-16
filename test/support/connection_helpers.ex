@@ -132,6 +132,10 @@ defmodule Listic.ConnectionHelpers do
   def create(item, parent, predecessor),
     do: %{"type" => "create", "item" => item, "parent" => parent, "after" => predecessor}
 
+  @doc "Ein Verschieben: Eintrag `item` samt allem darunter unter `parent` hinter `predecessor`."
+  def move(item, parent, predecessor),
+    do: %{"type" => "move", "item" => item, "parent" => parent, "after" => predecessor}
+
   @doc "Eine Text-Änderung, die an `at` Text einfügt."
   def insert(target, 0, text), do: text(target, [%{"insert" => text}])
   def insert(target, at, text), do: text(target, [%{"retain" => at}, %{"insert" => text}])
