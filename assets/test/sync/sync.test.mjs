@@ -850,3 +850,140 @@ describe("fremde Cursor", () => {
     )
   })
 })
+
+describe("Löschen und Wiederherstellen", () => {
+  const TREE = [
+    {id: "x", text: "Milch"},
+    {id: "a", text: "Brot", children: [{id: "b", text: "Vollkorn"}]},
+    {id: "c", text: ""},
+  ]
+
+  function visibleIds(items) {
+    return items.filter((item) => !item.deleted).flatMap((item) => [item.id, ...visibleIds(item.children)])
+  }
+
+  test("eigenes Löschen nimmt den Eintrag aus der Anzeige und setzt den Cursor ans Ende des sichtbaren Eintrags darüber", () => {
+    const sync = loaded(TREE, {revision: 2})
+    sync.select({target: "c", anchor: 0, head: 0})
+
+    sync.delete({item: "c"})
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "a", "b"])
+    assert.deepEqual(sync.cursor(), {target: "b", anchor: 8, head: 8})
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 2,
+      change: {type: "delete", item: "c", replacement: uuid(1)},
+    })
+  })
+
+  test("gibt es keinen Eintrag darüber, steht der Cursor nach dem Löschen am Anfang des ersten Eintrags", () => {
+    const sync = loaded(TREE)
+    sync.select({target: "x", anchor: 2, head: 5})
+
+    sync.delete({item: "x"})
+
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 0, head: 0})
+  })
+
+  test("das Löschen eines Eintrags mit Unter-Einträgen nimmt den ganzen Zweig aus der Anzeige", () => {
+    const sync = loaded(TREE)
+    sync.select({target: "a", anchor: 1, head: 1})
+
+    sync.delete({item: "a"})
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "c"])
+    assert.deepEqual(sync.cursor(), {target: "x", anchor: 5, head: 5})
+  })
+
+  test("wird der letzte sichtbare Eintrag gelöscht, steht der Cursor im Ersatz-Eintrag", () => {
+    const sync = loaded([{id: "a", text: "Brot", children: [{id: "b", text: "Vollkorn"}]}])
+    sync.select({target: "b", anchor: 0, head: 0})
+
+    sync.delete({item: "a"})
+
+    assert.deepEqual(visibleIds(sync.view().items), [uuid(1)])
+    assert.deepEqual(sync.cursor(), {target: uuid(1), anchor: 0, head: 0})
+  })
+
+  test("löscht jemand anderes den Zweig mit dem eigenen Cursor, steht dieser am Ende des sichtbaren Eintrags darüber und wird gemeldet", () => {
+    const sync = loaded(TREE, {revision: 4})
+    sync.select({target: "b", anchor: 3, head: 3})
+    sync.nextCursorReport()
+
+    sync.accepted({revision: 5, id: "o1", change: {type: "delete", item: "a", replacement: uuid(9)}, sender: OTHER})
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "c"])
+    assert.deepEqual(sync.cursor(), {target: "x", anchor: 5, head: 5})
+    assert.deepEqual(sync.nextCursorReport(), {process: PROCESS, revision: 5, cursor: {target: "x", anchor: 5, head: 5}})
+  })
+
+  test("löscht jemand anderes den ersten Eintrag mit dem eigenen Cursor, steht dieser am Anfang des nun ersten Eintrags", () => {
+    const sync = loaded(TREE)
+    sync.select({target: "x", anchor: 3, head: 3})
+
+    sync.accepted({revision: 1, id: "o1", change: {type: "delete", item: "x", replacement: uuid(9)}, sender: OTHER})
+
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 0, head: 0})
+  })
+
+  test("löscht jemand anderes einen anderen Zweig, bleibt der eigene Cursor stehen", () => {
+    const sync = loaded(TREE)
+    sync.select({target: "x", anchor: 3, head: 3})
+
+    sync.accepted({revision: 1, id: "o1", change: {type: "delete", item: "a", replacement: uuid(9)}, sender: OTHER})
+
+    assert.deepEqual(sync.cursor(), {target: "x", anchor: 3, head: 3})
+  })
+
+  test("löscht jemand anderes den Zweig, in dem man gerade tippt, wandert der Cursor nach oben und das Tippen springt zurück", () => {
+    const sync = loaded(TREE)
+    sync.edit("b", [{retain: 8}, {insert: "!"}], {target: "b", anchor: 9, head: 9})
+    sync.nextSubmission()
+
+    sync.accepted({revision: 1, id: "o1", change: {type: "delete", item: "a", replacement: uuid(9)}, sender: OTHER})
+    assert.deepEqual(sync.cursor(), {target: "x", anchor: 5, head: 5})
+
+    sync.rejected({id: "own-1"})
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "c"])
+    assert.deepEqual(sync.cursor(), {target: "x", anchor: 5, head: 5})
+  })
+
+  test("Wiederherstellen bringt den Eintrag samt allem darunter zurück und lässt den Cursor stehen", () => {
+    const sync = loaded([
+      {id: "x", text: "Milch"},
+      {id: "a", text: "Brot", deleted: true, children: [{id: "b", text: "Vollkorn"}]},
+    ])
+    sync.select({target: "x", anchor: 1, head: 1})
+
+    sync.restore({item: "a"})
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "a", "b"])
+    assert.deepEqual(sync.cursor(), {target: "x", anchor: 1, head: 1})
+    assert.deepEqual(sync.nextSubmission().change, {type: "restore", item: "a"})
+  })
+
+  test("Cursor anderer Verbindungen im gelöschten Zweig verschwinden, die übrigen bleiben", () => {
+    const sync = new Sync({newId: sequentialIds(), newItemId: sequentialItemIds()})
+    const ALICE = {id: "e-alice", name: "Alice", color: "#dc2626"}
+    const BOB = {id: "e-bob", name: "Bob", color: "#2563eb"}
+    const cursors = {"c-alice": {target: "b", anchor: 1, head: 1}, "c-bob": {target: "x", anchor: 0, head: 0}}
+
+    sync.load({
+      process: PROCESS,
+      revision: 0,
+      connection: "c-own",
+      connections: [
+        {id: "c-alice", editor: ALICE, cursor: cursors["c-alice"]},
+        {id: "c-bob", editor: BOB, cursor: cursors["c-bob"]},
+      ],
+      state: {title: "", items: TREE, cursors},
+    })
+
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.delete({item: "a"})
+
+    assert.deepEqual(sync.others(), [{connection: "c-bob", editor: BOB, cursor: {target: "x", anchor: 0, head: 0}}])
+  })
+})

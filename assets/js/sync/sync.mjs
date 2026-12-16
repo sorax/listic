@@ -13,7 +13,7 @@
 // `load`.
 
 import {applyChange, transform, transformCursor, wellFormed} from "./core.mjs"
-import {TITLE, fromWire, isDeleted, textOf, toWire} from "./state.mjs"
+import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
 import {composeDeltas} from "./text.mjs"
 
 export class Sync {
@@ -79,7 +79,7 @@ export class Sync {
     if (!wellFormed(change)) throw new TypeError("Text-Änderung ist fehlerhaft aufgebaut")
 
     if (cursor !== undefined) this.#cursor = cursor
-    else if (this.#cursor) this.#cursor = transformCursor(this.#cursor, change)
+    else if (this.#cursor) this.#cursor = transformCursor(this.#cursor, change, this.#display)
     this.#cursorUnreported = true
 
     const last = this.#queue.at(-1)
@@ -145,6 +145,34 @@ export class Sync {
     this.#refresh()
   }
 
+  // Löscht den Eintrag `item` samt allem darunter, gemessen am angezeigten
+  // Stand. Bliebe kein sichtbarer Eintrag, entsteht ein leerer Ersatz-Eintrag
+  // mit frischer ID. Der eigene Cursor steht danach am Ende des sichtbaren
+  // Eintrags über dem gelöschten, ohne solchen am Anfang des ersten Eintrags.
+  // Wirft einen `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie
+  // bei `edit` entscheidet allein der Server, ob das Löschen gilt.
+  delete({item}) {
+    const change = {type: "delete", item, replacement: this.#newItemId()}
+    if (!wellFormed(change)) throw new TypeError("Löschen ist fehlerhaft aufgebaut")
+
+    const before = this.#display
+    this.#queue.push({id: this.#newId(), change})
+    this.#refresh()
+    this.#placeAfterDelete(before, item)
+  }
+
+  // Stellt den gelöschten Eintrag `item` samt allem darunter an seinem
+  // alten Platz wieder her. Der eigene Cursor bleibt, wo er ist. Wirft einen
+  // `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie bei `edit`
+  // entscheidet allein der Server, ob das Wiederherstellen gilt.
+  restore({item}) {
+    const change = {type: "restore", item}
+    if (!wellFormed(change)) throw new TypeError("Wiederherstellen ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#refresh()
+  }
+
   // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie
   // fremde. Steht `id` vorn in der Warteschlange, ist es die eigene, die
   // unterwegs war; jede andere gilt als fremd und wird durch die
@@ -159,15 +187,25 @@ export class Sync {
     this.#confirmed = this.#applyConfirmed(change)
     this.#revision = revision
 
+    // Löscht die fremde Änderung den Zweig mit dem eigenen Cursor, rückt
+    // dieser wie nach eigenem Löschen nach oben.
+    const before = this.#display
+    let deleted = null
+
     if (this.#queue[0]?.id === id) {
       this.#queue.shift()
       this.#inFlight = false
     } else {
       const after = this.#passThroughQueue(change)
-      if (this.#cursor) this.#cursor = transformCursor(this.#cursor, after)
+
+      if (this.#cursor) {
+        this.#cursor = transformCursor(this.#cursor, after, before)
+        if (this.#cursor === null) deleted = after.item
+      }
     }
 
     this.#refresh()
+    if (deleted !== null) this.#placeAfterDelete(before, deleted)
   }
 
   // Setzt den eigenen Cursor `{target, anchor, head}`, gemessen am
@@ -270,6 +308,24 @@ export class Sync {
     this.#inFlight = true
     const [{id, change}] = this.#queue
     return {id, process: this.#process, revision: this.#revision, change}
+  }
+
+  // Setzt den eigenen Cursor nach dem Löschen des Eintrags `item`, der im
+  // angezeigten Stand `before` noch sichtbar war: ans Ende des sichtbaren
+  // Eintrags darüber oder, wenn es keinen gibt oder er nicht mehr angezeigt
+  // wird, an den Anfang des ersten Eintrags.
+  #placeAfterDelete(before, item) {
+    const above = itemAbove(before, item)
+    const text = above === null ? undefined : textOf(this.#display, above)
+    const first = firstVisible(this.#display)
+
+    if (text !== undefined && !isDeleted(this.#display, above)) {
+      this.#cursor = {target: above, anchor: text.length, head: text.length}
+    } else {
+      this.#cursor = first === null ? null : {target: first, anchor: 0, head: 0}
+    }
+
+    this.#cursorUnreported = true
   }
 
   // Eine neue Text-Änderung wird mit der letzten wartenden zusammengefasst,

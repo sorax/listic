@@ -235,7 +235,7 @@ function clearCursorsInBranch(state, item) {
 }
 
 // Ob ein Cursor in dem Eintrag `item` oder einem Eintrag darunter steht.
-export function inBranch(state, cursor, item) {
+function inBranch(state, cursor, item) {
   return (
     cursor.target !== TITLE &&
     state.items.has(cursor.target) &&
@@ -255,10 +255,13 @@ function checkItem(state, id) {
   return null
 }
 
-// Rechnet eine Auswahl an einer richtig aufgebauten Änderung um. Eine
-// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen,
-// Verschieben und Abhaken lassen sie unverändert.
-export function transformCursor(cursor, change) {
+// Rechnet eine Auswahl an einer richtig aufgebauten Änderung um; `state`
+// ist der Stand, auf den die Änderung angewendet wird. Löschen leert eine
+// Auswahl im gelöschten Zweig (`null`). Eine Auswahl ohne Paar an ihrem Ziel
+// bleibt, wie sie ist; Anlegen, Verschieben, Abhaken und Wiederherstellen
+// lassen sie unverändert.
+export function transformCursor(cursor, change, state) {
+  if (change.type === "delete") return inBranch(state, cursor, change.item) ? null : cursor
   if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
@@ -276,7 +279,7 @@ function transformCursors(state, target, delta) {
   const cursors = {}
 
   for (const [connection, cursor] of Object.entries(state.cursors)) {
-    cursors[connection] = cursor.target === target ? transformCursor(cursor, change) : cursor
+    cursors[connection] = cursor.target === target ? transformCursor(cursor, change, state) : cursor
   }
 
   return {...state, cursors}

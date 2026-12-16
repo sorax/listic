@@ -156,3 +156,27 @@ export function isDeleted(state, id) {
   const item = state.items.get(id)
   return item.deleted || (item.parent !== null && isDeleted(state, item.parent))
 }
+
+// Der sichtbare Eintrag direkt über dem sichtbaren Eintrag `id` in der
+// Reihenfolge der Anzeige: der letzte sichtbare Eintrag im Zweig des
+// sichtbaren Geschwisters davor, ohne solches das Elternteil, auf oberster
+// Ebene ohne Vorgänger `null`.
+export function itemAbove(state, id) {
+  const {parent} = state.items.get(id)
+  const siblings = state.children.get(parent)
+  const previous = siblings
+    .slice(0, siblings.indexOf(id))
+    .findLast((sibling) => !state.items.get(sibling).deleted)
+
+  return previous === undefined ? parent : lastInBranch(state, previous)
+}
+
+// Der erste sichtbare Eintrag der Liste oder `null`.
+export function firstVisible(state) {
+  return state.children.get(null).find((id) => !state.items.get(id).deleted) ?? null
+}
+
+function lastInBranch(state, id) {
+  const last = (state.children.get(id) ?? []).findLast((child) => !state.items.get(child).deleted)
+  return last === undefined ? id : lastInBranch(state, last)
+}
