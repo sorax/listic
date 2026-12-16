@@ -773,6 +773,180 @@
       "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
       "change": {"type": "check", "item": "a", "value": true, "parent": null},
       "rejected": "malformed"
+    },
+    {
+      "name": "Löschen markiert nur den Eintrag, die Einträge darunter bleiben unverändert",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "eins", "deleted": true, "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]}
+    },
+    {
+      "name": "Löschen eines Unter-Eintrags lässt ihn an seinem Platz unter dem Elternteil",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "deleted": true}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]}
+    },
+    {
+      "name": "Löschen des letzten sichtbaren Eintrags legt den Ersatz-Eintrag als ersten auf oberster Ebene an",
+      "state": {"title": "", "items": [{"id": "x", "text": "weg", "deleted": true}, {"id": "a", "text": "eins", "checked": true, "children": [{"id": "b", "text": "zwei"}]}]},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "expected": {"title": "", "items": [{"id": "00000000-0000-4000-8000-0000000000e1", "text": ""}, {"id": "x", "text": "weg", "deleted": true}, {"id": "a", "text": "eins", "checked": true, "deleted": true, "children": [{"id": "b", "text": "zwei"}]}]}
+    },
+    {
+      "name": "Löschen legt keinen Ersatz-Eintrag an, solange ein sichtbarer Eintrag bleibt, und prüft die Ersatz-ID dann nicht",
+      "state": {"title": "", "items": [{"id": "00000000-0000-4000-8000-0000000000aa", "text": "alt", "deleted": true}, {"id": "a", "text": "eins"}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000aa"},
+      "expected": {"title": "", "items": [{"id": "00000000-0000-4000-8000-0000000000aa", "text": "alt", "deleted": true}, {"id": "a", "text": "eins", "deleted": true}, {"id": "c", "text": "drei"}]}
+    },
+    {
+      "name": "Löschen leert die Cursor im gelöschten Zweig und lässt die übrigen",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "d", "text": "vier"}]}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "a", "anchor": 0, "head": 4}, "k2": {"target": "b", "anchor": 2, "head": 2}, "k3": {"target": "d", "anchor": 1, "head": 1}, "k4": {"target": "c", "anchor": 3, "head": 3}, "k5": {"target": "title", "anchor": 0, "head": 5}}},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "eins", "deleted": true, "children": [{"id": "b", "text": "zwei", "children": [{"id": "d", "text": "vier"}]}]}, {"id": "c", "text": "drei"}], "cursors": {"k4": {"target": "c", "anchor": 3, "head": 3}, "k5": {"target": "title", "anchor": 0, "head": 5}}}
+    },
+    {
+      "name": "Löschen eines Unter-Eintrags lässt den Cursor im Eintrag darüber",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}], "cursors": {"k1": {"target": "a", "anchor": 4, "head": 4}, "k2": {"target": "b", "anchor": 0, "head": 0}}},
+      "change": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "deleted": true}]}], "cursors": {"k1": {"target": "a", "anchor": 4, "head": 4}}}
+    },
+    {
+      "name": "Abgelehnt: Die Ersatz-ID ist vergeben, wenn der Ersatz-Eintrag entsteht",
+      "state": {"title": "", "items": [{"id": "00000000-0000-4000-8000-0000000000aa", "text": "alt", "deleted": true}, {"id": "a", "text": "eins"}]},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000aa"},
+      "rejected": "id_taken"
+    },
+    {
+      "name": "Abgelehnt: Der gelöschte Eintrag existiert nicht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "q", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der gelöschte Eintrag ist schon selbst gelöscht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "x", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem gelöschten ist gelöscht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "y", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel lässt sich nicht löschen",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "title", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Löschen ohne Ersatz-ID",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Ersatz-ID ist keine UUID",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a", "replacement": "r"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Ersatz-ID ist null",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a", "replacement": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: die Ersatz-ID ist eine UUID in Großbuchstaben",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000E1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der gelöschte Eintrag ist null",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": null, "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Löschen ohne Eintrag",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Löschen",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1", "parent": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Wiederherstellen nimmt die Markierung zurück, der Eintrag steht samt allem darunter an seinem alten Platz",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "x"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]}
+    },
+    {
+      "name": "Wiederherstellen neben dem Ersatz-Eintrag lässt diesen stehen",
+      "state": {"title": "", "items": [{"id": "00000000-0000-4000-8000-0000000000e1", "text": ""}, {"id": "a", "text": "eins", "deleted": true}]},
+      "change": {"type": "restore", "item": "a"},
+      "expected": {"title": "", "items": [{"id": "00000000-0000-4000-8000-0000000000e1", "text": ""}, {"id": "a", "text": "eins"}]}
+    },
+    {
+      "name": "Wiederherstellen lässt alle Cursor unverändert",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins"}, {"id": "x", "text": "weg", "deleted": true}], "cursors": {"k1": {"target": "a", "anchor": 1, "head": 3}, "k2": {"target": "title", "anchor": 5, "head": 5}}},
+      "change": {"type": "restore", "item": "x"},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "eins"}, {"id": "x", "text": "weg"}], "cursors": {"k1": {"target": "a", "anchor": 1, "head": 3}, "k2": {"target": "title", "anchor": 5, "head": 5}}}
+    },
+    {
+      "name": "Abgelehnt: Der wiederhergestellte Eintrag existiert nicht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "q"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der wiederhergestellte Eintrag ist nicht gelöscht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "a"},
+      "rejected": "not_deleted"
+    },
+    {
+      "name": "Abgelehnt: Der wiederhergestellte Eintrag gilt nur über einem gelöschten Eintrag als gelöscht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "y"},
+      "rejected": "not_deleted"
+    },
+    {
+      "name": "Abgelehnt: Über dem selbst gelöschten Eintrag ist ein Eintrag gelöscht",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "z"},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel lässt sich nicht wiederherstellen",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "title"},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Wiederherstellen ohne Eintrag",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der wiederhergestellte Eintrag ist keine Zeichenkette",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": 1},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Wiederherstellen",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}]},
+      "change": {"type": "restore", "item": "x", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "rejected": "malformed"
     }
   ],
   "transform": [
@@ -983,6 +1157,134 @@
       "b": {"type": "move", "item": "b", "parent": null, "after": null},
       "first": "a",
       "expected": {"a": {"type": "check", "item": "b", "value": false}, "b": {"type": "move", "item": "b", "parent": null, "after": null}}
+    },
+    {
+      "name": "Löschen an Text eines anderen Eintrags bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "text", "edits": [{"target": "c", "delta": [{"retain": 4}, {"insert": "!"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "text", "edits": [{"target": "c", "delta": [{"retain": 4}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Löschen an Text eines anderen Eintrags bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "text", "edits": [{"target": "c", "delta": [{"retain": 4}, {"insert": "!"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "text", "edits": [{"target": "c", "delta": [{"retain": 4}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Löschen an Anlegen an anderer Stelle bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "c"},
+      "first": "a",
+      "expected": {"a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "c"}}
+    },
+    {
+      "name": "Löschen an Anlegen an anderer Stelle bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "c"},
+      "first": "b",
+      "expected": {"a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "c"}}
+    },
+    {
+      "name": "Löschen an Verschieben eines Eintrags außerhalb des Zweigs bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "move", "item": "c", "parent": null, "after": null},
+      "first": "a",
+      "expected": {"a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "move", "item": "c", "parent": null, "after": null}}
+    },
+    {
+      "name": "Löschen an Verschieben eines Eintrags außerhalb des Zweigs bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "move", "item": "c", "parent": null, "after": null},
+      "first": "b",
+      "expected": {"a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "move", "item": "c", "parent": null, "after": null}}
+    },
+    {
+      "name": "Löschen an Abhaken eines anderen Eintrags bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "check", "item": "c", "value": true},
+      "first": "a",
+      "expected": {"a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "check", "item": "c", "value": true}}
+    },
+    {
+      "name": "Löschen an Abhaken eines anderen Eintrags bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "check", "item": "c", "value": true},
+      "first": "b",
+      "expected": {"a": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "check", "item": "c", "value": true}}
+    },
+    {
+      "name": "Löschen an Löschen verschiedener Einträge bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "delete", "item": "c", "replacement": "00000000-0000-4000-8000-0000000000e2"},
+      "first": "a",
+      "expected": {"a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "delete", "item": "c", "replacement": "00000000-0000-4000-8000-0000000000e2"}}
+    },
+    {
+      "name": "Löschen an Löschen verschiedener Einträge bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "b": {"type": "delete", "item": "c", "replacement": "00000000-0000-4000-8000-0000000000e2"},
+      "first": "b",
+      "expected": {"a": {"type": "delete", "item": "b", "replacement": "00000000-0000-4000-8000-0000000000e1"}, "b": {"type": "delete", "item": "c", "replacement": "00000000-0000-4000-8000-0000000000e2"}}
+    },
+    {
+      "name": "Wiederherstellen an Text eines anderen Eintrags bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "restore", "item": "x"},
+      "b": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "Nr. "}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "Nr. "}]}]}}
+    },
+    {
+      "name": "Wiederherstellen an Text eines anderen Eintrags bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "restore", "item": "x"},
+      "b": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "Nr. "}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "text", "edits": [{"target": "b", "delta": [{"insert": "Nr. "}]}]}}
+    },
+    {
+      "name": "Wiederherstellen an Löschen eines anderen Eintrags bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "restore", "item": "x"},
+      "b": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "first": "a",
+      "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}}
+    },
+    {
+      "name": "Wiederherstellen an Löschen eines anderen Eintrags bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "restore", "item": "x"},
+      "b": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"},
+      "first": "b",
+      "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "delete", "item": "a", "replacement": "00000000-0000-4000-8000-0000000000e1"}}
+    },
+    {
+      "name": "Wiederherstellen an Verschieben eines anderen Eintrags bleibt unverändert: erste früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "restore", "item": "x"},
+      "b": {"type": "move", "item": "c", "parent": "a", "after": "b"},
+      "first": "a",
+      "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "move", "item": "c", "parent": "a", "after": "b"}}
+    },
+    {
+      "name": "Wiederherstellen an Verschieben eines anderen Eintrags bleibt unverändert: zweite früher",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}, {"id": "z", "text": "auch weg", "deleted": true}]}, {"id": "c", "text": "drei"}], "cursors": {"k1": {"target": "b", "anchor": 2, "head": 2}, "k2": {"target": "c", "anchor": 0, "head": 4}}},
+      "a": {"type": "restore", "item": "x"},
+      "b": {"type": "move", "item": "c", "parent": "a", "after": "b"},
+      "first": "b",
+      "expected": {"a": {"type": "restore", "item": "x"}, "b": {"type": "move", "item": "c", "parent": "a", "after": "b"}}
     }
   ]
 }

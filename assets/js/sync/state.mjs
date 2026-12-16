@@ -94,6 +94,19 @@ export function putChecked(state, id, value) {
   return {...state, items}
 }
 
+// Setzt die Angabe, ob der Eintrag `id`, den es geben muss, selbst gelöscht
+// wurde.
+export function putDeleted(state, id, value) {
+  const items = new Map(state.items)
+  items.set(id, {...items.get(id), deleted: value})
+  return {...state, items}
+}
+
+// Ob die Liste mindestens einen sichtbaren, also nicht gelöschten Eintrag hat.
+export function anyVisible(state) {
+  return state.children.get(null).some((id) => !state.items.get(id).deleted)
+}
+
 // Fügt einen leeren Eintrag `id` unter `parent` ein (`null` für die oberste
 // Ebene): direkt hinter `after`, ohne Vorgänger (`null`) als ersten. Der
 // Vorgänger muss ein Unter-Eintrag von `parent` sein.

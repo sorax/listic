@@ -176,6 +176,16 @@ defmodule Listic.Sync.State do
     %{state | items: Map.update!(state.items, id, &%{&1 | checked: value})}
   end
 
+  @doc "Setzt die Angabe, ob der Eintrag `id`, den es geben muss, selbst gelöscht wurde."
+  @spec put_deleted(t(), item_id(), boolean()) :: t()
+  def put_deleted(state, id, value) do
+    %{state | items: Map.update!(state.items, id, &%{&1 | deleted: value})}
+  end
+
+  @doc "Ob die Liste mindestens einen sichtbaren, also nicht gelöschten Eintrag hat."
+  @spec any_visible?(t()) :: boolean()
+  def any_visible?(state), do: Enum.any?(state.children[nil], &(not state.items[&1].deleted))
+
   @doc """
   Fügt einen leeren Eintrag `id` unter `parent` ein (`nil` für die oberste
   Ebene): direkt hinter `predecessor`, ohne Vorgänger (`nil`) als ersten.
@@ -236,12 +246,15 @@ defmodule Listic.Sync.State do
 
   @doc """
   Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
-  ihm wurde gelöscht. Der Eintrag muss existieren.
+  ihm wurde gelöscht. Der Eintrag muss existieren; `nil`, die oberste Ebene,
+  gilt nie als gelöscht.
   """
-  @spec deleted?(t(), item_id()) :: boolean()
+  @spec deleted?(t(), item_id() | nil) :: boolean()
+  def deleted?(_state, nil), do: false
+
   def deleted?(state, id) do
     item = Map.fetch!(state.items, id)
-    item.deleted or (item.parent != nil and deleted?(state, item.parent))
+    item.deleted or deleted?(state, item.parent)
   end
 
   @doc """
