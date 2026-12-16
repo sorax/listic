@@ -40,6 +40,10 @@ function texts(sync) {
   return sync.view().items.map((item) => item.text)
 }
 
+function visibleIds(items) {
+  return items.filter((item) => !item.deleted).flatMap((item) => [item.id, ...visibleIds(item.children)])
+}
+
 describe("eigene Änderungen", () => {
   test("erscheinen sofort in der Anzeige und gehen auf dem bestätigten Stand hinaus", () => {
     const sync = loaded([{id: "a", text: "Milch"}], {revision: 7})
@@ -858,10 +862,6 @@ describe("Löschen und Wiederherstellen", () => {
     {id: "c", text: ""},
   ]
 
-  function visibleIds(items) {
-    return items.filter((item) => !item.deleted).flatMap((item) => [item.id, ...visibleIds(item.children)])
-  }
-
   test("eigenes Löschen nimmt den Eintrag aus der Anzeige und setzt den Cursor ans Ende des sichtbaren Eintrags darüber", () => {
     const sync = loaded(TREE, {revision: 2})
     sync.select({target: "c", anchor: 0, head: 0})
@@ -1019,5 +1019,160 @@ describe("Löschen und Wiederherstellen", () => {
     sync.delete({item: "a"})
 
     assert.deepEqual(sync.others(), [{connection: "c-bob", editor: BOB, cursor: {target: "x", anchor: 0, head: 0}}])
+  })
+})
+
+describe("Lösch-Hinweis", () => {
+  const ALICE = {id: "e-alice", name: "Alice", color: "#dc2626"}
+  const TREE = [
+    {id: "x", text: "Milch"},
+    {id: "a", text: "Brot", children: [{id: "b", text: "Vollkorn"}]},
+    {id: "c", text: "Käse"},
+  ]
+
+  function joined(items = TREE) {
+    const sync = new Sync({newId: sequentialIds(), newItemId: sequentialItemIds()})
+    sync.load({
+      process: PROCESS,
+      revision: 0,
+      connection: OWN.connection,
+      connections: [
+        {id: OWN.connection, editor: OWN.editor, cursor: null},
+        {id: "c-alice", editor: ALICE, cursor: null},
+      ],
+      state: {title: "", items},
+    })
+    return sync
+  }
+
+  function deletedBy(sender, item, revision = 1) {
+    return {revision, id: `o${revision}`, change: {type: "delete", item, replacement: uuid(90 + revision)}, sender}
+  }
+
+  const BY_ALICE = {connection: "c-alice", editor: ALICE}
+
+  test("löscht jemand anderes den Eintrag mit dem eigenen Cursor, entsteht ein Hinweis mit seinem Namen und dem Text des Eintrags", () => {
+    const sync = joined()
+    sync.select({target: "a", anchor: 2, head: 2})
+
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    assert.deepEqual(sync.notices(), [{item: "a", name: "Alice", text: "Brot"}])
+  })
+
+  test("steht der eigene Cursor in einem Eintrag darunter, nennt der Hinweis den gelöschten Eintrag", () => {
+    const sync = joined()
+    sync.select({target: "b", anchor: 0, head: 0})
+
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    assert.deepEqual(sync.notices(), [{item: "a", name: "Alice", text: "Brot"}])
+  })
+
+  test("steht der eigene Cursor außerhalb des gelöschten Zweigs oder gibt es keinen, entsteht kein Hinweis", () => {
+    const outside = joined()
+    outside.select({target: "x", anchor: 0, head: 0})
+    outside.accepted(deletedBy(BY_ALICE, "a"))
+    assert.deepEqual(outside.notices(), [])
+
+    const without = joined()
+    without.accepted(deletedBy(BY_ALICE, "a"))
+    assert.deepEqual(without.notices(), [])
+  })
+
+  test("der Löschende selbst bekommt keinen Hinweis, auch nicht in einem zweiten Fenster", () => {
+    const own = joined()
+    own.select({target: "a", anchor: 0, head: 0})
+    own.delete({item: "a"})
+    const submission = own.nextSubmission()
+    own.accepted({revision: 1, id: submission.id, change: submission.change, sender: OWN})
+    assert.deepEqual(own.notices(), [])
+
+    const secondWindow = joined()
+    secondWindow.select({target: "a", anchor: 0, head: 0})
+    secondWindow.accepted(deletedBy({connection: "c-own-2", editor: OWN.editor}, "a"))
+    assert.deepEqual(secondWindow.notices(), [])
+  })
+
+  test("der Hinweis zeigt den Text, den die Anzeige vor dem Löschen zeigte, samt eigenem wartendem Tippen", () => {
+    const sync = joined()
+    sync.edit("a", [{retain: 4}, {insert: "!"}], {target: "a", anchor: 5, head: 5})
+
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    assert.deepEqual(sync.notices(), [{item: "a", name: "Alice", text: "Brot!"}])
+  })
+
+  test("mehrere Hinweise stehen nebeneinander; Schließen nimmt nur den genannten weg und reicht nichts ein", () => {
+    const sync = joined()
+    sync.select({target: "b", anchor: 0, head: 0})
+    sync.accepted(deletedBy(BY_ALICE, "a", 1))
+    sync.select({target: "c", anchor: 0, head: 0})
+    sync.accepted(deletedBy(BY_ALICE, "c", 2))
+
+    assert.deepEqual(sync.notices(), [
+      {item: "a", name: "Alice", text: "Brot"},
+      {item: "c", name: "Alice", text: "Käse"},
+    ])
+
+    sync.dismiss({item: "a"})
+
+    assert.deepEqual(sync.notices(), [{item: "c", name: "Alice", text: "Käse"}])
+    assert.deepEqual(visibleIds(sync.view().items), ["x"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("Wiederherstellen schließt den Hinweis und reiht das Wiederherstellen als eigene Änderung ein", () => {
+    const sync = joined()
+    sync.select({target: "b", anchor: 0, head: 0})
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    sync.restore({item: "a"})
+
+    assert.deepEqual(sync.notices(), [])
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "a", "b", "c"])
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 1,
+      change: {type: "restore", item: "a"},
+    })
+  })
+
+  test("lehnt der Server das Wiederherstellen ab, springt die Anzeige zurück, und der Hinweis bleibt geschlossen", () => {
+    const sync = joined()
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+    sync.restore({item: "a"})
+    const submission = sync.nextSubmission()
+
+    sync.rejected({id: submission.id})
+
+    assert.deepEqual(visibleIds(sync.view().items), ["x", "c"])
+    assert.deepEqual(sync.notices(), [])
+  })
+
+  test("die Hinweise bleiben, bis man sie schließt, auch über weitere Änderungen und einen vollen Stand hinweg", () => {
+    const sync = joined()
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.accepted(deletedBy(BY_ALICE, "a"))
+
+    sync.accepted({revision: 2, id: "o2", change: textChange("x", [{insert: "H"}]), sender: BY_ALICE})
+    sync.load({process: PROCESS, revision: 2, connection: OWN.connection, state: {title: "", items: TREE}})
+
+    assert.deepEqual(sync.notices(), [{item: "a", name: "Alice", text: "Brot"}])
+  })
+
+  test("wird derselbe Eintrag erneut gelöscht, ersetzt der neue Hinweis den alten", () => {
+    const BOB = {connection: "c-bob", editor: {id: "e-bob", name: "Bob", color: "#2563eb"}}
+    const sync = joined()
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.accepted(deletedBy(BY_ALICE, "a", 1))
+    sync.accepted({revision: 2, id: "o2", change: {type: "restore", item: "a"}, sender: BY_ALICE})
+    sync.select({target: "a", anchor: 0, head: 0})
+
+    sync.accepted(deletedBy(BOB, "a", 3))
+
+    assert.deepEqual(sync.notices(), [{item: "a", name: "Bob", text: "Brot"}])
   })
 })
