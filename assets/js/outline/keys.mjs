@@ -1,5 +1,5 @@
-// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓ und Strg/Cmd+Enter auf der
-// Listen-Seite tun, ohne DOM. Der Hook liest die Tasten und reicht das
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓, Strg/Cmd+Enter, Backspace und
+// Strg/Cmd+Shift+Backspace auf der Listen-Seite tun, ohne DOM. Der Hook liest die Tasten und reicht das
 // Ergebnis an das Sync-Modul oder setzt den Cursor; entschieden wird hier, am
 // angezeigten Stand in JSON-Form. Wie überall zählen nur sichtbare, also
 // nicht gelöschte Einträge als Unter-Einträge, Geschwister, Vorgänger und
@@ -97,6 +97,30 @@ export function checkAction(view, cursor) {
 
   const entry = visibleEntries(view).find(({item}) => item.id === cursor.target)
   return entry ? {item: entry.item.id, value: !entry.item.checked} : null
+}
+
+// Welchen Eintrag eine Löschtaste am eigenen Cursor löscht, als `{item}` für
+// `Sync#delete`, oder `null`, wenn sie nichts löscht:
+//
+// - `"backspace"` (Backspace): einen leeren Eintrag ohne Unter-Einträge,
+//   außer er ist der einzige Eintrag der Liste.
+// - `"branch"` (Strg/Cmd+Shift+Backspace): den Eintrag samt allem darunter,
+//   an jeder Cursorstelle und auch mit einer Auswahl, auch den einzigen; den
+//   Ersatz-Eintrag legt das Löschen dann selbst an.
+//
+// Im Titel löscht keine der beiden etwas.
+export function deleteAction(view, cursor, kind) {
+  if (!cursor || cursor.target === TITLE) return null
+
+  const entries = visibleEntries(view)
+  const entry = entries.find(({item}) => item.id === cursor.target)
+  if (!entry) return null
+
+  const {item} = entry
+  if (kind === "branch") return {item: item.id}
+
+  const deletable = kind === "backspace" && item.text === "" && !item.children.some(visible)
+  return deletable && entries.length > 1 ? {item: item.id} : null
 }
 
 // Das Ziel, in das ↑ (`direction` -1) oder ↓ (1) wechselt: der sichtbare
