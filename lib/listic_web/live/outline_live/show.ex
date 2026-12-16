@@ -177,7 +177,8 @@ defmodule ListicWeb.OutlineLive.Show do
     %{
       "type" => "cursor",
       "connection" => cursor.connection,
-      "cursor" => cursor_to_wire(cursor.cursor)
+      "cursor" => cursor_to_wire(cursor.cursor),
+      "revision" => cursor.revision
     }
   end
 

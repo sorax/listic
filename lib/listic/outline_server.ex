@@ -21,9 +21,9 @@ defmodule Listic.OutlineServer do
     eigenen Änderung, nur an den Absender (Gründe in `Listic.Sync`).
   - `:stale`: Prozess-Kennung oder Verlauf passen nicht zu einer eingereichten
     Änderung oder Cursor-Meldung, nur an den Absender.
-  - `{:cursor, %{connection: id, cursor: cursor}}`: der Cursor einer anderen
-    Verbindung, auf den aktuellen Stand nachgezogen; `nil` ist ein leerer
-    Cursor.
+  - `{:cursor, %{connection: id, cursor: cursor, revision: r}}`: der Cursor
+    einer anderen Verbindung, nachgezogen auf den aktuellen Stand mit der
+    Revision `r`; `nil` ist ein leerer Cursor.
   - `{:joined, connection}` und `{:left, %{id: id}}`: eine andere Verbindung
     ist gekommen oder gegangen. Mit ihr geht auch ihr Cursor.
 
@@ -413,7 +413,7 @@ defmodule Listic.OutlineServer do
       broadcast_others(
         server,
         connection,
-        {:cursor, %{connection: connection.id, cursor: cursor}}
+        {:cursor, %{connection: connection.id, cursor: cursor, revision: server.revision}}
       )
 
       server

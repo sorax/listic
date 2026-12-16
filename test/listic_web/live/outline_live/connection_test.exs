@@ -230,7 +230,8 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
       })
 
       assert next_event(bob) ==
-               {:cursor, %{connection: page, cursor: %{target: item, anchor: 0, head: 0}}}
+               {:cursor,
+                %{connection: page, cursor: %{target: item, anchor: 0, head: 0}, revision: 0}}
 
       render_hook(view, "cursor", %{
         "process" => process,
@@ -239,17 +240,19 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
       })
 
       assert next_event(bob) ==
-               {:cursor, %{connection: page, cursor: %{target: :title, anchor: 0, head: 0}}}
+               {:cursor,
+                %{connection: page, cursor: %{target: :title, anchor: 0, head: 0}, revision: 0}}
 
       render_hook(view, "cursor", %{"process" => process, "revision" => 0, "cursor" => nil})
-      assert next_event(bob) == {:cursor, %{connection: page, cursor: nil}}
+      assert next_event(bob) == {:cursor, %{connection: page, cursor: nil, revision: 0}}
 
       report_cursor(bob, 0, %{target: :title, anchor: 0, head: 0})
 
       assert next_push(view) == %{
                "type" => "cursor",
                "connection" => bob.joined.connection,
-               "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0}
+               "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0},
+               "revision" => 0
              }
 
       report_cursor(bob, 0, nil)
@@ -257,7 +260,8 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
       assert next_push(view) == %{
                "type" => "cursor",
                "connection" => bob.joined.connection,
-               "cursor" => nil
+               "cursor" => nil,
+               "revision" => 0
              }
     end)
   end

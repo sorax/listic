@@ -42,7 +42,9 @@ defmodule Listic.OutlineServerCursorTest do
 
       report_cursor(alice, 0, %{target: item, anchor: 0, head: 0})
 
-      expected = {:cursor, %{connection: alice.joined.connection, cursor: cursor(item, 0, 0)}}
+      expected =
+        {:cursor, %{connection: alice.joined.connection, cursor: cursor(item, 0, 0), revision: 0}}
+
       assert next_event(bob) == expected
       assert next_event(carol) == expected
       refute_stream(alice, bob, 0)
@@ -58,7 +60,8 @@ defmodule Listic.OutlineServerCursorTest do
       report_cursor(alice, 0, %{target: item, anchor: 0, head: 0})
 
       assert next_event(bob) ==
-               {:cursor, %{connection: alice.joined.connection, cursor: cursor(item, 5, 5)}}
+               {:cursor,
+                %{connection: alice.joined.connection, cursor: cursor(item, 5, 5), revision: 1}}
 
       submit(bob, "b2", 1, insert(item, 5, "!"))
       assert {:accepted, %{revision: 2, id: "b2"}} = next_event(bob)
@@ -71,7 +74,8 @@ defmodule Listic.OutlineServerCursorTest do
       report_cursor(alice, 1, %{target: :title, anchor: 7, head: 2})
 
       assert next_event(bob) ==
-               {:cursor, %{connection: alice.joined.connection, cursor: cursor(:title, 7, 2)}}
+               {:cursor,
+                %{connection: alice.joined.connection, cursor: cursor(:title, 7, 2), revision: 1}}
     end
 
     test "ein leerer Cursor wird als leer verteilt", %{item: item, alice: alice, bob: bob} do
@@ -79,7 +83,9 @@ defmodule Listic.OutlineServerCursorTest do
       assert {:cursor, %{cursor: %{target: ^item}}} = next_event(bob)
 
       report_cursor(alice, 0, nil)
-      assert next_event(bob) == {:cursor, %{connection: alice.joined.connection, cursor: nil}}
+
+      assert next_event(bob) ==
+               {:cursor, %{connection: alice.joined.connection, cursor: nil, revision: 0}}
     end
 
     test "eine Meldung, die auf keinen gültigen Platz zeigt oder fehlerhaft aufgebaut ist, wird verworfen",
