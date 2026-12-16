@@ -9,7 +9,8 @@ defmodule Listic.OutlineStore do
   Geschrieben wird je Eintrag, was `item_record/3` von ihm festhält: Text,
   abgehakt, Elternteil, Platz unter den Geschwistern und ob er selbst
   gelöscht wurde. Änderungen an anderen Angaben eines Eintrags ergänzen dort
-  ihr Feld.
+  ihr Feld. Ein Eintrag, der durch Verschmelzen aus dem Stand verschwunden
+  ist, wird aus der Datenbank entfernt.
 
   Die Datenbank hält statt „gelöscht“ den Löschzeitpunkt. Wird ein Eintrag
   gelöscht, schreibt der Listen-Prozess den Zeitpunkt der letzten Änderung
@@ -153,7 +154,8 @@ defmodule Listic.OutlineStore do
   Schreibt in einer Transaktion den Titel aus `state`, den Zeitpunkt der
   letzten Änderung, jeden Eintrag, der in `written`, dem zuletzt
   geschriebenen oder geladenen Stand, fehlt, und jeden, der sich gegenüber
-  `written` geändert hat.
+  `written` geändert hat. Jeden Eintrag aus `written`, der in `state` fehlt,
+  weil er durch Verschmelzen verschwunden ist, entfernt sie.
 
   Gibt den Fehler zurück, wenn das Schreiben scheitert; dann ist nichts
   geschrieben.
@@ -184,13 +186,16 @@ defmodule Listic.OutlineStore do
         Map.put(row, :id, id)
       end
 
+    removed_items = for {id, _item} <- written.items, not Map.has_key?(state.items, id), do: id
+
     with {:ok, outline} <- Outlines.get_outline(outline_id),
          {:ok, _outline} <-
            Outlines.save_outline(outline, %{
              title: state.title,
              changed_at: changed_at,
              new_items: new_items,
-             items: items
+             items: items,
+             removed_items: removed_items
            }) do
       :ok
     end

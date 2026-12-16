@@ -153,6 +153,13 @@ defmodule Listic.ConnectionHelpers do
   def split_item(item, position, new_item),
     do: %{"type" => "split", "item" => item, "position" => position, "new_item" => new_item}
 
+  @doc """
+  Ein Verschmelzen: der Text des Eintrags `item` kommt hinter den des Ziels
+  `target`, dessen Text vorher `position` lang ist.
+  """
+  def merge_item(item, target, position),
+    do: %{"type" => "merge", "item" => item, "target" => target, "position" => position}
+
   @doc "Eine Text-Änderung, die an `at` Text einfügt."
   def insert(target, 0, text), do: text(target, [%{"insert" => text}])
   def insert(target, at, text), do: text(target, [%{"retain" => at}, %{"insert" => text}])

@@ -54,6 +54,13 @@ defmodule Listic.Outlines.Item do
       darunter im selben Aufruf mit.
       """
     end
+
+    destroy :remove do
+      description """
+      Entfernt Einträge, die durch Verschmelzen endgültig verschwunden sind.
+      Ihre Unter-Einträge hängen dann schon unter dem Ziel.
+      """
+    end
   end
 
   attributes do
