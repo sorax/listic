@@ -9,7 +9,7 @@ defmodule Listic.Sync do
   ## Datenform der Änderungen
 
   Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Bisher gibt es
-  drei Arten.
+  vier Arten.
 
   „Text ändern“:
 
@@ -38,6 +38,13 @@ defmodule Listic.Sync do
   `after` unter das Elternteil `parent`, mit denselben Angaben für Elternteil
   und Vorgänger wie beim Anlegen. Steht der Eintrag schon dort, wohin er
   soll, etwa hinter sich selbst, bleibt er an seinem Platz.
+
+  „Abhaken“:
+
+      {"type": "check", "item": "a", "value": true}
+
+  setzt abgehakt am Eintrag `item` auf den Wahrheitswert `value`. Der Haken
+  gilt nur für den Eintrag selbst; seine Unter-Einträge behalten ihren Stand.
 
   Kennung, Prozess-Kennung und Revision gehören nicht zur Änderung selbst,
   sondern zu ihrem Einreichen beim Listen-Prozess.
@@ -102,6 +109,10 @@ defmodule Listic.Sync do
              (is_binary(predecessor) or is_nil(predecessor)),
       do: true
 
+  def well_formed?(%{"type" => "check", "item" => item, "value" => value} = change)
+      when map_size(change) == 3 and is_binary(item) and is_boolean(value),
+      do: true
+
   def well_formed?(_change), do: false
 
   # Eine UUID in Kleinbuchstaben, wie sie `crypto.randomUUID()` im Browser
@@ -130,6 +141,7 @@ defmodule Listic.Sync do
       change["type"] == "text" -> apply_text(state, change["edits"])
       change["type"] == "create" -> apply_create(state, change)
       change["type"] == "move" -> apply_move(state, change)
+      change["type"] == "check" -> apply_check(state, change)
     end
   end
 
@@ -151,6 +163,13 @@ defmodule Listic.Sync do
          :ok <- check_no_cycle(state, item, parent),
          :ok <- check_child(state, parent, predecessor) do
       {:ok, State.move_item(state, item, parent, predecessor)}
+    end
+  end
+
+  # Abhaken lässt alle Cursor unverändert.
+  defp apply_check(state, %{"item" => item, "value" => value}) do
+    with :ok <- check_target(state, item) do
+      {:ok, State.put_checked(state, item, value)}
     end
   end
 
@@ -219,7 +238,8 @@ defmodule Listic.Sync do
   @spec transform_cursor(State.cursor() | nil, change()) :: State.cursor() | nil
   def transform_cursor(nil, _change), do: nil
 
-  def transform_cursor(cursor, %{"type" => type}) when type in ["create", "move"], do: cursor
+  def transform_cursor(cursor, %{"type" => type}) when type in ["create", "move", "check"],
+    do: cursor
 
   def transform_cursor(cursor, %{"type" => "text", "edits" => edits}) do
     Enum.reduce(edits, cursor, fn edit, cursor ->
@@ -256,9 +276,10 @@ defmodule Listic.Sync do
      transform_edits(later, earlier_deltas, &elem(Text.transform(&2, &1), 1))}
   end
 
-  # Strukturänderungen nennen IDs; ob sie gelten, entscheidet das Anwenden
-  # auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt deshalb
-  # unverändert.
+  # Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
+  # Anwenden auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt
+  # deshalb unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der
+  # später eingereihten.
   def transform(earlier, later), do: {earlier, later}
 
   # Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am

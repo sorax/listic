@@ -659,6 +659,120 @@
       "state": {"title": "", "items": [{"id": "a", "text": "eins", "children": [{"id": "b", "text": "zwei", "children": [{"id": "c", "text": "drei"}]}, {"id": "d", "text": "vier"}]}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}, {"id": "e", "text": "fünf"}]},
       "change": {"type": "move", "item": "e", "parent": null, "after": null, "text": "x"},
       "rejected": "malformed"
+    },
+    {
+      "name": "Abhaken setzt abgehakt auf wahr",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "check", "item": "b", "value": true},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "checked": true}]}
+    },
+    {
+      "name": "Abhaken mit falsch entfernt den Haken",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": true}, {"id": "b", "text": "Brot", "checked": true}]},
+      "change": {"type": "check", "item": "a", "value": false},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": false}, {"id": "b", "text": "Brot", "checked": true}]}
+    },
+    {
+      "name": "Abhaken mit dem Wert, den der Eintrag schon hat, lässt ihn, wie er ist",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": true}]},
+      "change": {"type": "check", "item": "a", "value": true},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": true}]}
+    },
+    {
+      "name": "Abhaken gilt nur für den Eintrag selbst, seine Unter-Einträge behalten ihren Stand",
+      "state": {"title": "", "items": [{"id": "a", "text": "Einkauf", "children": [{"id": "b", "text": "Milch", "checked": true}, {"id": "c", "text": "Brot", "children": [{"id": "d", "text": "Vollkorn"}]}]}]},
+      "change": {"type": "check", "item": "a", "value": true},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Einkauf", "checked": true, "children": [{"id": "b", "text": "Milch", "checked": true}, {"id": "c", "text": "Brot", "children": [{"id": "d", "text": "Vollkorn"}]}]}]}
+    },
+    {
+      "name": "Abhaken eines tief verschachtelten Eintrags lässt die Einträge über ihm, wie sie sind",
+      "state": {"title": "", "items": [{"id": "a", "text": "Einkauf", "children": [{"id": "b", "text": "Brot", "children": [{"id": "c", "text": "Vollkorn"}]}]}]},
+      "change": {"type": "check", "item": "c", "value": true},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Einkauf", "children": [{"id": "b", "text": "Brot", "children": [{"id": "c", "text": "Vollkorn", "checked": true}]}]}]}
+    },
+    {
+      "name": "Abhaken lässt gelöschte Einträge im Stand",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch", "children": [{"id": "x", "text": "weg", "deleted": true}]}, {"id": "y", "text": "auch weg", "deleted": true}]},
+      "change": {"type": "check", "item": "a", "value": true},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": true, "children": [{"id": "x", "text": "weg", "deleted": true}]}, {"id": "y", "text": "auch weg", "deleted": true}]}
+    },
+    {
+      "name": "Abhaken lässt alle Cursor unverändert",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "Milch 😀"}, {"id": "b", "text": "Brot"}], "cursors": {"k1": {"target": "a", "anchor": 1, "head": 8}, "k2": {"target": "b", "anchor": 4, "head": 4}, "k3": {"target": "title", "anchor": 0, "head": 5}}},
+      "change": {"type": "check", "item": "a", "value": true},
+      "expected": {"title": "Liste", "items": [{"id": "a", "text": "Milch 😀", "checked": true}, {"id": "b", "text": "Brot"}], "cursors": {"k1": {"target": "a", "anchor": 1, "head": 8}, "k2": {"target": "b", "anchor": 4, "head": 4}, "k3": {"target": "title", "anchor": 0, "head": 5}}}
+    },
+    {
+      "name": "Abgelehnt: Der abgehakte Eintrag existiert nicht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}]},
+      "change": {"type": "check", "item": "q", "value": true},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: Der abgehakte Eintrag ist selbst gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}]},
+      "change": {"type": "check", "item": "x", "value": true},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Ein Eintrag über dem abgehakten ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}, {"id": "x", "text": "weg", "deleted": true, "children": [{"id": "y", "text": "darunter"}]}]},
+      "change": {"type": "check", "item": "y", "value": false},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: Der Titel lässt sich nicht abhaken",
+      "state": {"title": "Liste", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": "title", "value": true},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Abhaken ohne Eintrag",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "value": true},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der abgehakte Eintrag ist null",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": null, "value": true},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der abgehakte Eintrag ist keine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": 1, "value": true},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: Abhaken ohne Wert",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": "a"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der Wert ist null",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": "a", "value": null},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der Wert ist eine Zeichenkette",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": "a", "value": "true"},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: der Wert ist eine Zahl",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": "a", "value": 1},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Abhaken",
+      "state": {"title": "", "items": [{"id": "a", "text": "eins"}]},
+      "change": {"type": "check", "item": "a", "value": true, "parent": null},
+      "rejected": "malformed"
     }
   ],
   "transform": [
@@ -813,6 +927,62 @@
       "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "d"},
       "first": "b",
       "expected": {"a": {"type": "move", "item": "a", "parent": "b", "after": null}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": null, "after": "d"}}
+    },
+    {
+      "name": "Abhaken an Text desselben Eintrags bleibt unverändert: Abhaken früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "a": {"type": "check", "item": "a", "value": true},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]},
+      "first": "a",
+      "expected": {"a": {"type": "check", "item": "a", "value": true}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}}
+    },
+    {
+      "name": "Abhaken an Text desselben Eintrags bleibt unverändert: Text früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch", "checked": true}, {"id": "b", "text": "Brot"}]},
+      "a": {"type": "check", "item": "a", "value": false},
+      "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"insert": "K"}]}]},
+      "first": "b",
+      "expected": {"a": {"type": "check", "item": "a", "value": false}, "b": {"type": "text", "edits": [{"target": "a", "delta": [{"delete": 1}, {"insert": "K"}]}]}}
+    },
+    {
+      "name": "Abhaken an Abhaken verschiedener Einträge bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "checked": true}]},
+      "a": {"type": "check", "item": "a", "value": true},
+      "b": {"type": "check", "item": "b", "value": false},
+      "first": "b",
+      "expected": {"a": {"type": "check", "item": "a", "value": true}, "b": {"type": "check", "item": "b", "value": false}}
+    },
+    {
+      "name": "Abhaken an Abhaken desselben Eintrags mit demselben Wert bleibt unverändert",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "a": {"type": "check", "item": "a", "value": true},
+      "b": {"type": "check", "item": "a", "value": true},
+      "first": "a",
+      "expected": {"a": {"type": "check", "item": "a", "value": true}, "b": {"type": "check", "item": "a", "value": true}}
+    },
+    {
+      "name": "Abhaken an Anlegen bleibt unverändert: Anlegen früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "a": {"type": "check", "item": "a", "value": true},
+      "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": null},
+      "first": "b",
+      "expected": {"a": {"type": "check", "item": "a", "value": true}, "b": {"type": "create", "item": "00000000-0000-4000-8000-000000000001", "parent": "a", "after": null}}
+    },
+    {
+      "name": "Abhaken an Verschieben desselben Eintrags bleibt unverändert: Verschieben früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "children": [{"id": "c", "text": "Vollkorn"}]}]},
+      "a": {"type": "check", "item": "b", "value": true},
+      "b": {"type": "move", "item": "b", "parent": "a", "after": null},
+      "first": "b",
+      "expected": {"a": {"type": "check", "item": "b", "value": true}, "b": {"type": "move", "item": "b", "parent": "a", "after": null}}
+    },
+    {
+      "name": "Abhaken an Verschieben desselben Eintrags bleibt unverändert: Abhaken früher",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "checked": true}]},
+      "a": {"type": "check", "item": "b", "value": false},
+      "b": {"type": "move", "item": "b", "parent": null, "after": null},
+      "first": "a",
+      "expected": {"a": {"type": "check", "item": "b", "value": false}, "b": {"type": "move", "item": "b", "parent": null, "after": null}}
     }
   ]
 }

@@ -22,12 +22,26 @@
 //
 //     {"type": "move", "item": "c", "parent": "a", "after": "b"}
 //
+// und „Abhaken“, abgehakt am Eintrag `item` auf den Wahrheitswert `value`;
+// der Haken gilt nur für den Eintrag selbst, nicht für seine Unter-Einträge:
+//
+//     {"type": "check", "item": "a", "value": true}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
 // `not_a_child`, `cycle`.
 
-import {TITLE, insertItem, isDeleted, moveItem, putText, selfAndAncestors, textOf} from "./state.mjs"
+import {
+  TITLE,
+  insertItem,
+  isDeleted,
+  moveItem,
+  putChecked,
+  putText,
+  selfAndAncestors,
+  textOf,
+} from "./state.mjs"
 import {applyDelta, isPlainObject, transformDeltas, transformPosition, wellFormedDelta} from "./text.mjs"
 
 // Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
@@ -36,6 +50,7 @@ export function wellFormed(change) {
   if (!isPlainObject(change)) return false
   if (change.type === "create") return wellFormedCreate(change)
   if (change.type === "move") return wellFormedMove(change)
+  if (change.type === "check") return wellFormedCheck(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -56,6 +71,14 @@ function wellFormedCreate(change) {
 
 function wellFormedMove(change) {
   return wellFormedPlacement(change)
+}
+
+function wellFormedCheck(change) {
+  return (
+    Object.keys(change).length === 3 &&
+    typeof change.item === "string" &&
+    typeof change.value === "boolean"
+  )
 }
 
 // Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
@@ -88,6 +111,7 @@ export function applyChange(state, change) {
   if (!wellFormed(change)) return {ok: false, error: "malformed"}
   if (change.type === "create") return applyCreate(state, change)
   if (change.type === "move") return applyMove(state, change)
+  if (change.type === "check") return applyCheck(state, change)
 
   let current = state
 
@@ -136,6 +160,14 @@ function applyMove(state, {item, parent, after}) {
   return {ok: true, state: moveItem(state, item, parent, after)}
 }
 
+// Abhaken lässt alle Cursor unverändert.
+function applyCheck(state, {item, value}) {
+  const error = checkItem(state, item)
+  if (error) return {ok: false, error}
+
+  return {ok: true, state: putChecked(state, item, value)}
+}
+
 function checkTarget(state, target) {
   return target === TITLE ? null : checkItem(state, target)
 }
@@ -149,8 +181,8 @@ function checkItem(state, id) {
 }
 
 // Rechnet eine Auswahl an einer richtig aufgebauten Änderung um. Eine
-// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen und
-// Verschieben lassen sie unverändert.
+// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen,
+// Verschieben und Abhaken lassen sie unverändert.
 export function transformCursor(cursor, change) {
   if (change.type !== "text") return cursor
 
@@ -181,8 +213,10 @@ function transformCursors(state, target, delta) {
 // die spätere so, dass sie nach der früheren gilt. Nachziehen lehnt nie ab;
 // beide Änderungen müssen richtig aufgebaut sein (`wellFormed`).
 //
-// Strukturänderungen nennen IDs; ob sie gelten, entscheidet das Anwenden auf
-// dem aktuellen Stand. Jedes Paar außer Text an Text bleibt unverändert.
+// Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
+// Anwenden auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt
+// unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der später
+// eingereihten.
 export function transform(earlier, later) {
   if (earlier.type !== "text" || later.type !== "text") return [earlier, later]
 

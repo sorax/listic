@@ -170,6 +170,12 @@ defmodule Listic.Sync.State do
     %{state | items: Map.update!(state.items, id, &%{&1 | text: text})}
   end
 
+  @doc "Setzt abgehakt am Eintrag `id`, den es geben muss, auf `value`."
+  @spec put_checked(t(), item_id(), boolean()) :: t()
+  def put_checked(state, id, value) do
+    %{state | items: Map.update!(state.items, id, &%{&1 | checked: value})}
+  end
+
   @doc """
   Fügt einen leeren Eintrag `id` unter `parent` ein (`nil` für die oberste
   Ebene): direkt hinter `predecessor`, ohne Vorgänger (`nil`) als ersten.
