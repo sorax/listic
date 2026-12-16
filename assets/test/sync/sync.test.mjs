@@ -530,6 +530,87 @@ describe("Verschmelzen", () => {
     assert.deepEqual(texts(sync), ["Milch und dunkles Brot"])
     assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 10}, {insert: "dunkles "}]))
   })
+
+  test("verschmilzt ein anderer denselben Eintrag in ein anderes Ziel, landet eigenes Tippen hinter der Nahtstelle im fremden Ziel, und der Cursor wandert mit", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    // Ein anderer legt Z zwischen A und B an und verschmilzt B in Z.
+    const z = uuid(99)
+    sync.accepted({revision: 1, id: "other-1", change: {type: "create", item: z, parent: null, after: "a"}, sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: mergeChange("b", z, 0), sender: OTHER})
+
+    assert.deepEqual(sync.cursor(), {target: z, anchor: 13, head: 13})
+
+    sync.rejected({id: merge.id, reason: "unknown_item"})
+
+    assert.deepEqual(visibleTexts(sync), ["Milch", " und dunkles Brot"])
+    assert.deepEqual(sync.cursor(), {target: z, anchor: 13, head: 13})
+    assert.deepEqual(sync.nextSubmission().change, textChange(z, [{retain: 5}, {insert: "dunkles "}]))
+  })
+
+  test("gilt das eigene Verschmelzen nach einer fremden Löschung des Ziels nicht mehr, wird Tippen hinter der Nahtstelle trotzdem mit ihm nachgezogen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 10}, {insert: "dunkles "}], {target: "a", anchor: 18, head: 18})
+
+    sync.accepted({revision: 1, id: "other-1", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: textChange("b", [{insert: "X"}]), sender: OTHER})
+    sync.rejected({id: merge.id, reason: "deleted_item"})
+
+    assert.deepEqual(visibleTexts(sync), ["X und dunkles Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("b", [{retain: 6}, {insert: "dunkles "}]))
+  })
+
+  // Tippen vor und hinter der Nahtstelle, danach weiteres Tippen dahinter;
+  // Abhaken dazwischen hält beide als eigene Änderungen.
+  function mergeAndType(sync) {
+    sync.merge({item: "b", target: "a", position: 5})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{insert: "Y"}, {retain: 10}, {insert: "!"}], {target: "a", anchor: 12, head: 12})
+    sync.check({item: "a", value: true})
+    sync.edit("a", [{retain: 16}, {insert: "?"}], {target: "a", anchor: 17, head: 17})
+    return merge
+  }
+
+  test("wird das Ziel gelöscht, nimmt die Ablehnung des Verschmelzens auch Tippen heraus, das danach nicht mehr gilt, und späteres Tippen landet im unteren Eintrag", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    const merge = mergeAndType(sync)
+
+    sync.accepted({revision: 1, id: "other-1", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.rejected({id: merge.id, reason: "deleted_item"})
+
+    assert.deepEqual(visibleTexts(sync), [" und !Brot?"])
+  })
+
+  test("verschmilzt ein anderer den Eintrag in ein anderes Ziel, nachdem das eigene gelöscht wurde, landet auch späteres Tippen im fremden Ziel", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: " und Brot"}])
+    const merge = mergeAndType(sync)
+
+    const z = uuid(99)
+    sync.accepted({revision: 1, id: "other-1", change: {type: "create", item: z, parent: null, after: "a"}, sender: OTHER})
+    sync.accepted({revision: 2, id: "other-2", change: {type: "delete", item: "a", replacement: uuid(98)}, sender: OTHER})
+    sync.accepted({revision: 3, id: "other-3", change: mergeChange("b", z, 0), sender: OTHER})
+    sync.rejected({id: merge.id, reason: "unknown_item"})
+
+    assert.deepEqual(visibleTexts(sync), [" und !Brot?"])
+  })
+
+  test("ein Verschmelzen, das schon beim Einreihen nicht galt, nimmt seine Ablehnung nicht aus späterem Tippen heraus", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    // Die Stelle passt nicht zum Text des Ziels.
+    sync.merge({item: "b", target: "a", position: 3})
+    const merge = sync.nextSubmission()
+    sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+
+    sync.rejected({id: merge.id, reason: "length_mismatch"})
+
+    assert.deepEqual(texts(sync), ["Milch!", "Brot"])
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 5}, {insert: "!"}]))
+  })
 })
 
 function moveChange(item, parent, after) {
