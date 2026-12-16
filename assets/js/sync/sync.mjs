@@ -10,6 +10,14 @@
 // Bearbeiter den Zweig mit dem eigenen Cursor, entsteht einer; Schließen und
 // Wiederherstellen nehmen ihn weg. Ein voller Stand (`load`) lässt sie stehen.
 //
+// Und es führt den Verlauf der eigenen Schritte für Rückgängig (`undo`) und
+// Wiederholen (`redo`). Jede eigene Änderung wird ein Schritt aus ihrer
+// Umkehrung; zusammenhängendes Tippen im selben Ziel ohne Pause von mehr als
+// einer Sekunde und ohne Cursorsprung bleibt ein Schritt. Rückgängig und
+// Wiederholen reichen die Änderungen eines Schritts als gewöhnliche neue ein,
+// und deren Umkehrung wird der Gegenschritt. Fremde Änderungen werden durch
+// beide Stapel nachgezogen; ein voller Stand leert den Verlauf.
+//
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
 // als unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
@@ -32,6 +40,10 @@ import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 // (`#refresh`).
 const ANYWAY = ["has_children", "not_above"]
 
+// Die längste Pause in Millisekunden, nach der Tippen noch zum selben
+// Schritt gehört.
+const TYPING_PAUSE = 1000
+
 export class Sync {
   #newId
   #newItemId
@@ -51,15 +63,33 @@ export class Sync {
   // Entstehens, höchstens einer je Eintrag. Ein voller Stand verwirft sie
   // nicht.
   #notices = []
+  // Der Verlauf: die rückgängig machbaren und die wiederholbaren Schritte,
+  // der jüngste zuletzt. Ein Schritt `{changes, owners}` hält die Änderungen,
+  // die Rückgängig oder Wiederholen der Reihe nach einreicht, und je Änderung
+  // die Kennung der wartenden eigenen Änderung, deren Umkehrung sie ist, oder
+  // `null`. Ein Tipp-Schritt, dessen Tippen in mehreren Einreichungen
+  // hinausgeht, hält je Einreichung eine Änderung. Der jüngste Schritt ist
+  // auf dem angezeigten Stand formuliert, jeder ältere auf dem Stand, den der
+  // nächstjüngere hinterlässt.
+  #undoable = []
+  #redoable = []
+  // Das Tippen, das den jüngsten Schritt bildet, `{step, target, at}`, oder
+  // `null`; weiteres Tippen im selben Ziel ohne Pause und ohne Cursorsprung
+  // gehört noch zu ihm.
+  #typing = null
+  #now
 
   // `newId` erzeugt die Kennung jeder neuen eigenen Änderung, `newItemId`
-  // die ID jedes neu angelegten Eintrags, eine UUID in Kleinbuchstaben.
+  // die ID jedes neu angelegten Eintrags, eine UUID in Kleinbuchstaben, und
+  // `now` die Uhrzeit in Millisekunden.
   constructor({
     newId = () => globalThis.crypto.randomUUID(),
     newItemId = () => globalThis.crypto.randomUUID(),
+    now = () => Date.now(),
   } = {}) {
     this.#newId = newId
     this.#newItemId = newItemId
+    this.#now = now
   }
 
   // Übernimmt einen vollen Stand in JSON-Form samt Prozess und Revision,
@@ -78,6 +108,9 @@ export class Sync {
     this.#inFlight = false
     this.#connection = connection
     this.#editors = new Map(connections.map(({id, editor}) => [id, editor]))
+    this.#undoable = []
+    this.#redoable = []
+    this.#typing = null
     this.#cursorUnreported ||= this.#cursor !== null
     this.#refresh()
   }
@@ -106,12 +139,15 @@ export class Sync {
     const last = this.#queue.at(-1)
 
     if (this.#canMerge(last, change)) {
+      this.#record(change, last.id, target)
       last.change = {
         type: "text",
         edits: [{target, delta: composeDeltas(last.change.edits[0].delta, delta)}],
       }
     } else {
-      this.#queue.push({id: this.#newId(), change})
+      const id = this.#newId()
+      this.#record(change, id, target)
+      this.#queue.push({id, change})
     }
 
     this.#refresh()
@@ -128,7 +164,7 @@ export class Sync {
     const change = {type: "create", item, parent, after}
     if (!wellFormed(change)) throw new TypeError("Anlegen ist fehlerhaft aufgebaut")
 
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
 
     if (focus) {
       this.#cursor = {target: item, anchor: 0, head: 0}
@@ -151,7 +187,7 @@ export class Sync {
     const change = {type: "split", item, position, new_item: newItem}
     if (!wellFormed(change)) throw new TypeError("Teilen ist fehlerhaft aufgebaut")
 
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
     this.#cursor = {target: newItem, anchor: 0, head: 0}
     this.#cursorUnreported = true
 
@@ -169,7 +205,7 @@ export class Sync {
     const change = {type: "merge", item, target, position}
     if (!wellFormed(change)) throw new TypeError("Verschmelzen ist fehlerhaft aufgebaut")
 
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
     this.#cursor = {target, anchor: position, head: position}
     this.#cursorUnreported = true
 
@@ -186,7 +222,7 @@ export class Sync {
     const change = {type: "move", item, parent, after}
     if (!wellFormed(change)) throw new TypeError("Verschieben ist fehlerhaft aufgebaut")
 
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
     this.#refresh()
   }
 
@@ -199,7 +235,7 @@ export class Sync {
     const change = {type: "check", item, value}
     if (!wellFormed(change)) throw new TypeError("Abhaken ist fehlerhaft aufgebaut")
 
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
     this.#refresh()
   }
 
@@ -214,7 +250,7 @@ export class Sync {
     if (!wellFormed(change)) throw new TypeError("Löschen ist fehlerhaft aufgebaut")
 
     const before = this.#display
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
     this.#refresh()
     this.#placeAfterDelete(before, item)
   }
@@ -228,9 +264,24 @@ export class Sync {
     const change = {type: "restore", item}
     if (!wellFormed(change)) throw new TypeError("Wiederherstellen ist fehlerhaft aufgebaut")
 
-    this.#queue.push({id: this.#newId(), change})
+    this.#enqueue(change)
     this.dismiss({item})
     this.#refresh()
+  }
+
+  // Rückgängig: reicht die Änderungen des jüngsten rückgängig machbaren
+  // Schritts als gewöhnliche neue Änderungen ein; ihre Umkehrung wird ein
+  // wiederholbarer Schritt. Gibt zurück, ob es einen Schritt gab.
+  undo() {
+    return this.#replay(this.#undoable, this.#redoable)
+  }
+
+  // Wiederholen: reicht die Änderungen des jüngsten wiederholbaren Schritts
+  // ein, also die Umkehrung des Rückgängig, nicht die ursprüngliche
+  // Änderung; ihre Umkehrung wird wieder rückgängig machbar. Gibt zurück, ob
+  // es einen Schritt gab.
+  redo() {
+    return this.#replay(this.#redoable, this.#undoable)
   }
 
   // Schließt den Lösch-Hinweis zum Eintrag `item`, falls es einen gibt. Der
@@ -245,6 +296,10 @@ export class Sync {
   // Warteschlange nachgezogen. Wirft, wenn `revision` nicht genau auf die
   // bisherige folgt oder die Änderung auf dem bestätigten Stand nicht gilt;
   // der Stand bleibt dann unverändert, und der Aufrufer muss neu beitreten.
+  //
+  // Die fremde Änderung geht danach in der Fassung, die nach allen wartenden
+  // gilt, getrennt durch die rückgängig machbaren und die wiederholbaren
+  // Schritte, jeweils vom jüngsten zum ältesten.
   //
   // Löscht eine fremde Änderung den Zweig mit dem eigenen Cursor, entsteht
   // ein Lösch-Hinweis mit dem Namen des Absenders `sender` (`{connection,
@@ -274,6 +329,8 @@ export class Sync {
       this.#refresh()
     } else {
       const {foreign: after, detour} = this.#passThroughQueue(change)
+      passThroughSteps([after, ...detour], this.#undoable)
+      passThroughSteps([after, ...detour], this.#redoable)
 
       if (this.#cursor) {
         this.#cursor = transformCursor(this.#cursor, after, before)
@@ -314,6 +371,7 @@ export class Sync {
   select(cursor) {
     if (sameCursor(cursor, this.#cursor)) return
 
+    this.#typing = null
     this.#cursor = cursor
     this.#cursorUnreported = true
     this.#refresh()
@@ -328,12 +386,22 @@ export class Sync {
   // verschwindet aus Warteschlange und Anzeige, und die nächste kann
   // hinaus. Eine Ablehnung mit einer anderen Kennung, etwa für eine
   // Einreichung, die ein voller Stand verworfen hat, wird ignoriert.
+  //
+  // War sie eine gewöhnliche eigene Änderung, verschwindet ihre Umkehrung
+  // aus dem Verlauf, und ein Schritt, der nur aus ihr bestand, mit ihr. Von
+  // einem Tipp-Schritt, dessen übriges Tippen angenommen ist oder noch
+  // wartet, bleibt dieses Tippen. Ältere Schritte bleiben, wie sie sind, weil
+  // sie nie gegolten hat. Jüngere Schritte und die wiederholbaren sind mit ihr
+  // formuliert und werden wie die wartenden Änderungen ohne sie formuliert
+  // (`#withdraw`). Gehört sie zu einem Rückgängig oder Wiederholen, bleibt
+  // der Verlauf, wie er ist.
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
     const entry = this.#queue.shift()
     this.#inFlight = false
-    this.#withdraw(entry)
+    const inverse = this.#withdraw(entry)
+    this.#forget(entry.id, inverse)
     this.#refresh()
   }
 
@@ -412,6 +480,87 @@ export class Sync {
     return {id, process: this.#process, revision: this.#revision, change}
   }
 
+  // Reicht die Änderungen des jüngsten Schritts aus `from` ein und legt
+  // ihre Umkehrung als Schritt auf `to`. Aufeinanderfolgende Text-Änderungen,
+  // etwa die eines Tipp-Schritts, gehen als eine hinaus. Der eigene Cursor
+  // steht danach bei Text an der Stelle der Änderung; sonst wird er an den
+  // Änderungen umgerechnet und rückt, wenn sein Eintrag verschwindet, wie
+  // nach eigenem Löschen nach oben.
+  #replay(from, to) {
+    const step = from.pop()
+    if (!step) return false
+
+    this.#typing = null
+    const counter = []
+
+    for (const change of composeTextRuns(step.changes)) {
+      const before = this.#display
+      const inverse = inverseOf(change, before, this.#newItemId)
+      if (inverse) counter.unshift(...inverse)
+
+      const cursor = this.#cursor
+      if (change.type === "text") this.#cursor = endOfText(change)
+      else if (cursor) this.#cursor = transformCursor(cursor, change, before)
+
+      this.#queue.push({id: this.#newId(), change, replay: true})
+      this.#refresh()
+      if (cursor && this.#cursor === null && change.type === "delete") this.#placeAfterDelete(before, change.item)
+    }
+
+    if (counter.length > 0) to.push({changes: counter, owners: counter.map(() => null)})
+    this.#cursorUnreported = true
+    return true
+  }
+
+  // Reiht eine neue eigene Änderung, die kein Tippen ist, als eigene
+  // Einreichung ein und hält sie im Verlauf fest (`#record`).
+  #enqueue(change) {
+    const id = this.#newId()
+    this.#record(change, id)
+    this.#queue.push({id, change})
+  }
+
+  // Hält eine neue eigene Änderung, formuliert auf dem angezeigten Stand, im
+  // Verlauf fest und leert die wiederholbaren Schritte. `owner` ist die
+  // Kennung der wartenden Änderung, in die sie eingeht. In der Regel wird
+  // ihre Umkehrung ein neuer rückgängig machbarer Schritt. Ist sie Tippen am
+  // Ziel `typing` und setzt das Tippen des jüngsten Schritts fort, kommt ihre
+  // Umkehrung stattdessen in diesen Schritt: zusammengefasst mit seiner
+  // jüngsten Änderung, wenn diese zur selben Einreichung gehört, sonst als
+  // neue jüngste Änderung. Gilt sie in der Anzeige nicht, entsteht nichts.
+  #record(change, owner, typing = null) {
+    this.#redoable = []
+
+    const inverse = inverseOf(change, this.#display, this.#newItemId)
+    const now = this.#now()
+    let step = null
+
+    if (inverse && typing !== null && this.#continuesTyping(typing, now)) {
+      step = this.#typing.step
+      if (step.owners[0] === owner) {
+        step.changes[0] = composeText(inverse[0], step.changes[0])
+      } else {
+        step.changes.unshift(inverse[0])
+        step.owners.unshift(owner)
+      }
+    } else if (inverse) {
+      step = {changes: inverse, owners: inverse.map(() => owner)}
+      this.#undoable.push(step)
+    }
+
+    this.#typing = typing !== null && step ? {step, target: typing, at: now} : null
+  }
+
+  #continuesTyping(target, now) {
+    const typing = this.#typing
+    return (
+      typing !== null &&
+      typing.target === target &&
+      now - typing.at <= TYPING_PAUSE &&
+      this.#undoable.at(-1) === typing.step
+    )
+  }
+
   // Ob der Absender einer Änderung der eigene Bearbeiter ist, in dieser oder
   // einer anderen Verbindung.
   #ownEditor(sender) {
@@ -443,11 +592,12 @@ export class Sync {
   }
 
   // Eine neue Text-Änderung wird mit der letzten wartenden zusammengefasst,
-  // wenn diese noch nicht unterwegs ist, nur dasselbe Ziel ändert und beide
-  // in der Anzeige gelten. Sonst könnte eine ungültige Eingabe gültiges
-  // Tippen in ihre Ablehnung mitnehmen.
+  // wenn diese noch nicht unterwegs ist, nur dasselbe Ziel ändert, kein
+  // Rückgängig oder Wiederholen ist und beide in der Anzeige gelten. Sonst
+  // könnte eine ungültige Eingabe gültiges Tippen in ihre Ablehnung
+  // mitnehmen.
   #canMerge(last, change) {
-    if (!last || (this.#inFlight && last === this.#queue[0])) return false
+    if (!last || last.replay || (this.#inFlight && last === this.#queue[0])) return false
 
     const [{target}] = change.edits
     return (
@@ -533,9 +683,12 @@ export class Sync {
   // neuen Eintrag verschwindet mit ihm. Steht hinter ihm noch eine Änderung
   // am geteilten Eintrag, die mit dem kürzeren Text rechnet, etwa ein
   // Verschmelzen des neuen Eintrags zurück, kann der Server sie ablehnen.
+  //
+  // Gibt die Umkehrung in der Fassung nach allen wartenden Änderungen zurück,
+  // also auf dem bisher angezeigten Stand, oder `null`.
   #withdraw(rejected) {
     let inverse = this.#inverse(rejected)
-    if (inverse === null) return
+    if (inverse === null) return null
 
     // Wie in `#passThroughQueue` geht die Umkehrung an einer wartenden
     // Änderung, die schon beim Einreihen nicht galt, unverändert vorbei.
@@ -544,6 +697,38 @@ export class Sync {
       entry.change = entryAfter
       if (entry.counts) inverse = inverseAfter
     }
+
+    return inverse
+  }
+
+  // Nimmt die Änderungen, die die abgelehnte Änderung mit der Kennung
+  // `owner` umkehren, aus den rückgängig machbaren Schritten; ein Schritt ohne
+  // Änderungen entfällt. Weil sie zuletzt in ihre Einreichung einging, folgen
+  // sie im Verlauf aufeinander. Die Änderungen nach ihnen, auch im selben
+  // Tipp-Schritt, und die wiederholbaren Schritte werden an der Umkehrung
+  // `inverse` der Änderung nachgezogen, wie an einer fremden Änderung;
+  // `inverse` ist auf dem bisher angezeigten Stand formuliert. Die Änderungen
+  // vor ihnen sind auf dem Stand formuliert, den sie hinterlassen, also schon
+  // ohne die abgelehnte. Steht keine solche Änderung mehr im Verlauf, etwa
+  // weil ihr Schritt schon rückgängig gemacht ist, bleibt alles, wie es ist.
+  #forget(owner, inverse) {
+    const owned = (step) => step.owners.includes(owner)
+    if (!this.#undoable.some(owned)) return
+
+    if (inverse !== null) {
+      passThroughSteps([inverse], this.#undoable, owner)
+      passThroughSteps([inverse], this.#redoable)
+    }
+
+    if (this.#typing && owned(this.#typing.step)) this.#typing = null
+
+    for (const step of this.#undoable.filter(owned)) {
+      const kept = step.owners.map((other) => other !== owner)
+      step.changes = step.changes.filter((_, index) => kept[index])
+      step.owners = step.owners.filter((_, index) => kept[index])
+    }
+
+    this.#undoable = this.#undoable.filter((step) => step.changes.length > 0)
   }
 
   // Die Umkehrung einer abgelehnten eigenen Änderung auf dem bestätigten
@@ -604,6 +789,135 @@ export class Sync {
 
     this.#cursor = fitCursor(this.#display, this.#cursor)
   }
+}
+
+// Die Umkehrung einer Änderung, die auf `state` gilt: die Änderungen, die sie
+// auf dem Stand danach zurücknehmen, oder `null`, wenn sie dort nicht gilt.
+// Jedes Löschen bekommt eine frische Ersatz-ID von `newItemId`.
+//
+// Die Umkehrung eines Verschmelzens ist ein Teilen an der früheren Stelle
+// mit der früheren ID des verschwundenen Eintrags. Legt das Teilen ihn
+// woanders hin, als er stand, folgt ein Verschieben an den früheren Platz;
+// war er abgehakt, folgt ein Abhaken.
+// Eine Umkehrung, die nicht richtig aufgebaut wäre, etwa ein Teilen mit einer
+// ID, die keine UUID ist, gibt es nicht.
+function inverseOf(change, state, newItemId) {
+  const result = applyChange(state, change)
+  if (!result.ok) return null
+
+  const inverse = inverseChanges(change, state, result.state, newItemId)
+  return inverse.every(wellFormed) ? inverse : null
+}
+
+function inverseChanges(change, state, after, newItemId) {
+  switch (change.type) {
+    case "text": {
+      const edits = change.edits.map(({target, delta}) => ({target, delta: invertDelta(delta, textOf(state, target))}))
+      return [{type: "text", edits}]
+    }
+    case "create":
+    case "restore":
+      return [{type: "delete", item: change.item, replacement: newItemId()}]
+    case "delete":
+      return [{type: "restore", item: change.item}]
+    case "check":
+      return [{type: "check", item: change.item, value: state.items.get(change.item).checked}]
+    case "move":
+      return [{type: "move", item: change.item, ...placeOf(state, change.item)}]
+    case "split":
+      return [{type: "merge", item: change.new_item, target: change.item, position: change.position}]
+    case "merge":
+      return unmerge(change, state, after)
+  }
+}
+
+function unmerge({item, target, position}, before, after) {
+  const split = {type: "split", item: target, position, new_item: item}
+  const changes = [split]
+  const place = placeOf(before, item)
+  const resplit = applyChange(after, split)
+
+  if (resplit.ok && !samePlace(placeOf(resplit.state, item), place)) {
+    changes.push({type: "move", item, ...place})
+  }
+
+  if (before.items.get(item).checked) changes.push({type: "check", item, value: true})
+  return changes
+}
+
+// Der Platz eines sichtbaren Eintrags, wie Verschieben ihn nennt: Elternteil
+// und sichtbares Geschwister davor oder `null`.
+function placeOf(state, id) {
+  const {parent} = state.items.get(id)
+  const siblings = state.children.get(parent)
+  const after = siblings.slice(0, siblings.indexOf(id)).findLast((sibling) => !state.items.get(sibling).deleted)
+
+  return {parent, after: after ?? null}
+}
+
+function samePlace(one, other) {
+  return one.parent === other.parent && one.after === other.after
+}
+
+// Zieht die Schritte `steps`, den jüngsten zuletzt, an den Änderungen
+// `changes` nach, die der Reihe nach auf dem Stand gelten, auf dem der
+// jüngste Schritt formuliert ist; sie gelten dabei als früher eingereiht.
+// Sie gehen vom jüngsten Schritt zum ältesten und innerhalb eines Schritts in
+// der Reihenfolge des Einreichens, mit `until` nur bis vor die erste
+// Änderung, die zu dieser Kennung gehört.
+function passThroughSteps(changes, steps, until = undefined) {
+  let current = changes
+
+  for (const step of steps.toReversed()) {
+    for (const [index, change] of step.changes.entries()) {
+      if (until !== undefined && step.owners[index] === until) return
+
+      let after = change
+      current = current.map((other) => {
+        const [otherAfter, changeAfter] = transform(other, after)
+        after = changeAfter
+        return otherAfter
+      })
+      step.changes[index] = after
+    }
+  }
+}
+
+// Der Cursor an der Stelle, an der eine Text-Änderung in ihrem letzten Ziel
+// endet: hinter dem zuletzt eingefügten oder an dem zuletzt gelöschten Text.
+function endOfText({edits}) {
+  const {target, delta} = edits.at(-1)
+  let offset = 0
+  let end = 0
+
+  for (const op of delta) {
+    if ("retain" in op) offset += op.retain
+    if ("insert" in op) offset += op.insert.length
+    if (!("retain" in op)) end = offset
+  }
+
+  return {target, anchor: end, head: end}
+}
+
+// Fasst zwei Text-Änderungen zu einer zusammen: erst `first`, dann `second`,
+// je Ziel ein Paar.
+function composeText(first, second) {
+  const firsts = new Map(first.edits.map(({target, delta}) => [target, delta]))
+  const edits = second.edits.map(({target, delta}) =>
+    firsts.has(target) ? {target, delta: composeDeltas(firsts.get(target), delta)} : {target, delta},
+  )
+  const seconds = new Set(second.edits.map(({target}) => target))
+
+  return {type: "text", edits: [...first.edits.filter(({target}) => !seconds.has(target)), ...edits]}
+}
+
+// Fasst aufeinanderfolgende Text-Änderungen einer Folge zu einer zusammen.
+function composeTextRuns(changes) {
+  return changes.reduce((runs, change) => {
+    const last = runs.at(-1)
+    if (last?.type === "text" && change.type === "text") return [...runs.slice(0, -1), composeText(last, change)]
+    return [...runs, change]
+  }, [])
 }
 
 // Ob das wartende eigene Verschmelzen `own` von der fremden Änderung

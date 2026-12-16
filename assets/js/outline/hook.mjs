@@ -23,6 +23,13 @@
 // mit Text verschmilzt ihn mit dem Eintrag darüber, wie `keys.mjs` es sagt;
 // der Cursor steht danach an der Nahtstelle.
 //
+// Strg/Cmd+Z macht die letzte eigene Änderung rückgängig, Strg/Cmd+Shift+Z
+// wiederholt sie; beides führt das Sync-Modul aus. Das Rückgängig und
+// Wiederholen des Browsers, auch aus seinem Menü, fängt er ab und löst
+// stattdessen das des Sync-Moduls aus, weil es nach fremden Änderungen
+// falschen Text herstellen würde. Lässt der Browser es sich nicht abfangen,
+// überschreibt er dessen Ergebnis mit der Anzeige.
+//
 // Ändert sich die Struktur, lässt er die Elemente bestehender Einträge
 // stehen und fügt nur hinzu, entfernt oder versetzt, was sich geändert hat.
 // So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
@@ -48,7 +55,16 @@
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
-import {checkAction, deleteAction, enterAction, mergeAction, moveAction, neighborTarget} from "./keys.mjs"
+import {
+  checkAction,
+  deleteAction,
+  enterAction,
+  historyAction,
+  historyInputAction,
+  mergeAction,
+  moveAction,
+  neighborTarget,
+} from "./keys.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
@@ -81,6 +97,9 @@ export const Outline = {
     // Ob gerade Elemente versetzt werden; der Fokus, den sie dabei verlieren,
     // ist keine Auswahl des Bearbeiters.
     this.reconciling = false
+    // Ob ein Rückgängig oder Wiederholen des Browsers in diesem Ereignis schon
+    // beim `beforeinput` ausgeführt wurde.
+    this.historyDone = false
     this.overlay = createOverlay()
 
     this.handleEvent("stream", (event) => this.receive(event))
@@ -133,7 +152,17 @@ export const Outline = {
 
   listen() {
     this.el.addEventListener("beforeinput", (event) => {
-      if (BLOCKED_INPUT.test(event.inputType)) event.preventDefault()
+      const history = historyInputAction(event.inputType)
+
+      if (history) {
+        event.preventDefault()
+        if (this.composing === null) this.history(history)
+        // Bis die Aufgabe des Ereignisses endet, gilt es als ausgeführt.
+        this.historyDone = true
+        setTimeout(() => (this.historyDone = false))
+      } else if (BLOCKED_INPUT.test(event.inputType)) {
+        event.preventDefault()
+      }
     })
 
     this.el.addEventListener("keydown", (event) => {
@@ -147,10 +176,14 @@ export const Outline = {
       const onlyAlt = event.altKey && !(event.shiftKey || event.ctrlKey || event.metaKey)
       const branch = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey
       const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
+      const history = historyAction(event)
 
       // Enter erzeugt nie einen Zeilenumbruch; ohne Zusatztaste legt es an,
       // teilt oder springt, mit Strg oder Cmd hakt es ab.
-      if (event.key === "Enter") {
+      if (history) {
+        event.preventDefault()
+        if (ready) this.history(history)
+      } else if (event.key === "Enter") {
         event.preventDefault()
         if (plain && ready) this.enter()
         else if (command && ready) this.check()
@@ -175,7 +208,15 @@ export const Outline = {
 
     this.el.addEventListener("input", (event) => {
       if (event.isComposing || this.composing !== null) return
-      this.read(targetOf(event.target))
+
+      // Ein Rückgängig des Browsers, das sich nicht abfangen ließ, gilt nicht;
+      // stattdessen führt das Sync-Modul seines aus, wenn es das nicht schon
+      // beim `beforeinput` getan hat, und die Anzeige ersetzt den Text.
+      const history = historyInputAction(event.inputType)
+
+      if (!history) this.read(targetOf(event.target))
+      else if (this.historyDone) this.render()
+      else this.history(history)
     })
 
     this.el.addEventListener("compositionstart", (event) => {
@@ -228,6 +269,20 @@ export const Outline = {
   // Schließt den Lösch-Hinweis; der Eintrag bleibt gelöscht.
   dismiss(item) {
     this.sync.dismiss({item})
+    this.submit()
+  },
+
+  // Rückgängig (`"undo"`) oder Wiederholen (`"redo"`) des Sync-Moduls. Gab es
+  // einen Schritt, setzt er Fokus und Cursor dorthin, wo das Sync-Modul ihn
+  // danach hinsetzt.
+  history(kind) {
+    if (!this.connection.joined) return
+
+    this.readSelection()
+    const done = kind === "undo" ? this.sync.undo() : this.sync.redo()
+
+    this.render()
+    if (done) this.focusCursor()
     this.submit()
   },
 

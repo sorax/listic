@@ -43,6 +43,12 @@ defmodule Listic.OutlineServer do
   annimmt, bis zu seinem Ende in `Listic.ItemIdRegistry` ein. So kann eine
   neue ID das Schreiben seiner Liste nicht dauerhaft scheitern lassen.
 
+  Lässt ein Verschmelzen einen Eintrag verschwinden, trägt der Listen-Prozess
+  dessen ID ebenso ein. Sie bleibt so bis zu seinem Ende für diese Liste
+  vergeben, und ein Teilen mit ihr, etwa als Rückgängig des Verschmelzens,
+  gilt, auch wenn der Eintrag noch oder schon nicht mehr in der Datenbank
+  steht.
+
   ## Speichern
 
   Der Listen-Prozess schreibt seinen Stand über `Listic.OutlineStore` nach
@@ -406,6 +412,7 @@ defmodule Listic.OutlineServer do
          change = Enum.reduce(later, change, &elem(Sync.transform(&1.change, &2), 1)),
          {:ok, state} <- Sync.apply_change(server.state, change),
          :ok <- claim_new_ids(server, state) do
+      reserve_vanished_ids(server, state)
       accept(server, connection, id, change, state)
     else
       :stale ->
@@ -438,11 +445,27 @@ defmodule Listic.OutlineServer do
     end)
   end
 
+  # Eine ID, die dieser Prozess schon eingetragen hat und die nicht im Stand
+  # steht, gehört einem Eintrag, den ein Verschmelzen hat verschwinden lassen;
+  # sie ist frei für ihn, auch wenn die Datenbank ihn noch führt.
   defp claim_new_id(server, id) do
+    owner = self()
+
     case Registry.register(@item_ids, id, nil) do
       {:ok, _owner} -> check_id_unwritten(server, id)
+      {:error, {:already_registered, ^owner}} -> :ok
       {:error, {:already_registered, _owner}} -> {:error, :id_taken}
     end
+  end
+
+  # Trägt die IDs ein, die der Stand nach der Änderung weniger hat als vorher,
+  # also die durch Verschmelzen verschwundenen Einträge.
+  defp reserve_vanished_ids(server, state) do
+    for id <- Map.keys(server.state.items), not Map.has_key?(state.items, id) do
+      Registry.register(@item_ids, id, nil)
+    end
+
+    :ok
   end
 
   defp check_id_unwritten(server, id) do

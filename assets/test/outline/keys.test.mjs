@@ -11,6 +11,8 @@ import {
   checkAction,
   deleteAction,
   enterAction,
+  historyAction,
+  historyInputAction,
   mergeAction,
   moveAction,
   neighborTarget,
@@ -344,5 +346,29 @@ describe("mergeAction", () => {
     assert.equal(mergeAction(flat, {target: "b", anchor: 0, head: 2}), null)
     assert.equal(mergeAction(flat, at("title", 0)), null)
     assert.equal(mergeAction(flat, null), null)
+  })
+})
+
+describe("Rückgängig und Wiederholen", () => {
+  const keys = (key, modifiers = {}) => ({key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...modifiers})
+
+  test("Strg+Z und Cmd+Z machen rückgängig, mit Shift wiederholen sie", () => {
+    assert.equal(historyAction(keys("z", {ctrlKey: true})), "undo")
+    assert.equal(historyAction(keys("z", {metaKey: true})), "undo")
+    assert.equal(historyAction(keys("Z", {ctrlKey: true, shiftKey: true})), "redo")
+    assert.equal(historyAction(keys("z", {metaKey: true, shiftKey: true})), "redo")
+  })
+
+  test("Z ohne Strg oder Cmd, mit Alt und andere Tasten tun nichts", () => {
+    assert.equal(historyAction(keys("z")), null)
+    assert.equal(historyAction(keys("Z", {shiftKey: true})), null)
+    assert.equal(historyAction(keys("z", {ctrlKey: true, altKey: true})), null)
+    assert.equal(historyAction(keys("y", {ctrlKey: true})), null)
+  })
+
+  test("das Rückgängig und Wiederholen des Browsers, etwa aus dem Menü, wird zu dem des Sync-Moduls", () => {
+    assert.equal(historyInputAction("historyUndo"), "undo")
+    assert.equal(historyInputAction("historyRedo"), "redo")
+    assert.equal(historyInputAction("insertText"), null)
   })
 })

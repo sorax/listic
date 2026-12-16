@@ -579,6 +579,53 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "ein verschmolzener Eintrag, der durch Teilen mit seiner ID zurückkommt" do
+    test "gilt vor dem Schreiben und steht nach Beenden und Neustart wieder in der Datenbank" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      put_text(first, "Milch")
+      second = seed_item(outline, %{text: " und Brot", position: 1})
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k0", 0, merge_item(second.id, first.id, 5))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      submit(alice, "k1", 1, split_item(first.id, 5, second.id))
+      assert {:accepted, %{revision: 2}} = next_event(alice)
+
+      second_id = second.id
+
+      assert %{"items" => [_first, %{"id" => ^second_id, "text" => " und Brot"}]} =
+               restart(outline, alice)
+
+      assert texts(outline) == %{first.id => "Milch", second.id => " und Brot"}
+    end
+
+    test "bleibt für andere Listen vergeben, gilt auch, nachdem das Verschmelzen geschrieben ist, und steht danach wieder in der Datenbank" do
+      configure(save_delay_ms: 10, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      put_text(first, "Milch")
+      second = seed_item(outline, %{text: " und Brot", position: 1})
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k0", 0, merge_item(second.id, first.id, 5))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+      assert_saved(outline)
+      assert texts(outline) == %{first.id => "Milch und Brot"}
+
+      other = Outlines.create_outline!()
+      bob = connect(other.id, @bob)
+      submit(bob, "b0", 0, create(second.id, nil, nil))
+      assert next_event(bob) == {:rejected, %{id: "b0", reason: :id_taken}}
+
+      submit(alice, "k1", 1, split_item(first.id, 5, second.id))
+      assert {:accepted, %{revision: 2}} = next_event(alice)
+      assert_saved(outline)
+      assert texts(outline) == %{first.id => "Milch", second.id => " und Brot"}
+    end
+  end
+
   describe "wenn das Schreiben fehlschlägt" do
     # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
     # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.
