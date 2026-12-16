@@ -49,7 +49,7 @@ import {
 import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 
 // Gründe, aus denen ein wartendes Verschmelzen in der Anzeige trotzdem gilt
-// (`#refresh`).
+// (`applyAnyway`).
 const ANYWAY = ["has_children", "not_above"]
 
 // Die längste Pause in Millisekunden, nach der Tippen noch zum selben
@@ -552,6 +552,13 @@ export class Sync {
   // sind aber so formuliert, als wäre sie zurückgenommen. Sie werden deshalb
   // an der Umkehrung der entfallenen Umkehrung nachgezogen, als wäre der
   // Schritt rückgängig gemacht und gleich wiederholt worden.
+  //
+  // Die Änderungen der Schritte gelten dabei wie in der Anzeige
+  // (`applyAnyway`): Ein Verschmelzen entfällt gerade dann, wenn ein anderer
+  // den verschwindenden Eintrag verschoben hat, und steht er danach nicht
+  // mehr direkt unter dem Ziel, gilt es streng genommen nicht mehr. Seine
+  // Umkehrung, das Teilen samt Verschieben an den Platz, an den der andere
+  // ihn gelegt hat, zieht die älteren Schritte trotzdem nach.
   #drop(steps, dropped) {
     if (dropped.size === 0) return steps
 
@@ -566,10 +573,12 @@ export class Sync {
 
       const redo = []
       for (const change of step.changes) {
-        const inverse = inverseOf(change, state, this.#newItemId)
-        if (inverse === null) continue
+        const result = applyAnyway(state, change)
+        if (!result.ok) continue
+        const inverse = inverseChanges(change, state, result.state, this.#newItemId)
+        if (!inverse.every(wellFormed)) continue
         redo.unshift(...inverse)
-        state = applyLoosely(state, change)
+        state = result.state
       }
 
       passThroughSteps(redo, youngestFirst.slice(index + 1).toReversed())
@@ -847,15 +856,7 @@ export class Sync {
   // hält `counts` fest (`#passThroughQueue`).
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
-      let result = applyChange(state, entry.change)
-      if (!result.ok && result.error === "deleted_item" && entry.change.type === "text") {
-        result = applyTextToDeleted(state, entry.change)
-      } else if (!result.ok && result.error === "deleted_item" && entry.change.type === "split") {
-        result = applySplitToDeleted(state, entry.change)
-      } else if (!result.ok && ANYWAY.includes(result.error) && entry.change.type === "merge") {
-        result = applyMergeAnyway(state, entry.change)
-      }
-
+      const result = applyAnyway(state, entry.change)
       entry.applies = result.ok
       entry.counts ??= result.ok
       return result.ok ? result.state : state
@@ -1016,9 +1017,23 @@ function touchesBranch(change, item, state) {
   }
 }
 
-// Wendet eine Änderung an, wenn sie gilt; sonst bleibt der Stand.
-function applyLoosely(state, change) {
+// Wendet eine Änderung an wie die Anzeige eine wartende (`#refresh`): Tippen
+// und Teilen gelten auch an einem gelöschten Eintrag, Verschmelzen auch, wenn
+// der Eintrag Unter-Einträge hat oder nicht mehr direkt unter dem Ziel steht.
+function applyAnyway(state, change) {
   const result = applyChange(state, change)
+  if (result.ok) return result
+
+  if (result.error === "deleted_item" && change.type === "text") return applyTextToDeleted(state, change)
+  if (result.error === "deleted_item" && change.type === "split") return applySplitToDeleted(state, change)
+  if (ANYWAY.includes(result.error) && change.type === "merge") return applyMergeAnyway(state, change)
+  return result
+}
+
+// Wendet eine Änderung an wie `applyAnyway`, wenn sie so gilt; sonst bleibt
+// der Stand.
+function applyLoosely(state, change) {
+  const result = applyAnyway(state, change)
   return result.ok ? result.state : state
 }
 

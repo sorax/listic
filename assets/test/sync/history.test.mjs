@@ -713,6 +713,33 @@ describe("ein Schritt entfällt, der eine fremde Änderung überschreiben würde
     assert.equal(sync.undo(), false)
   })
 
+  test("nach einem Verschmelzen, das entfällt, weil ein anderer den verschwindenden Eintrag verschoben hat, gilt der Schritt davor auf dem geteilten Stand", () => {
+    for (const after of [null, "c"]) {
+      const {sync} = loaded([
+        {id: "a", text: ""},
+        {id: "c", text: "Käse"},
+      ])
+      sync.edit("a", [{insert: "Milch und Brot"}], {target: "a", anchor: 14, head: 14})
+      const item = sync.split({item: "a", position: 5})
+      drain(sync)
+
+      foreign(sync, 3, {type: "move", item, parent: null, after})
+
+      assert.equal(sync.undo(), true)
+      assert.deepEqual(texts(sync).toSorted(), ["", "", "Käse"])
+      assert.deepEqual(drain(sync), [
+        {
+          type: "text",
+          edits: [
+            {target: "a", delta: [{delete: 5}]},
+            {target: item, delta: [{delete: 9}]},
+          ],
+        },
+      ])
+      assert.equal(sync.undo(), false)
+    }
+  })
+
   test("die Regeln gelten auch für wiederholbare Schritte", () => {
     const {sync} = loaded([{id: "a", text: "Milch"}])
     sync.check({item: "a", value: true})
