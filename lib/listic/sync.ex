@@ -301,17 +301,23 @@ defmodule Listic.Sync do
 
   @doc """
   Rechnet einen Cursor an einer richtig aufgebauten Änderung um, nach
-  denselben Regeln wie `apply_change/2`. Fügt die Änderung genau an einer
-  Position Text ein, steht sie danach hinter dem eingefügten Text. Ein
-  Cursor ohne Paar an seinem Ziel bleibt, wie er ist; `nil` bleibt `nil`.
+  denselben Regeln wie `apply_change/2`; `state` ist der Stand, auf den die
+  Änderung angewendet wurde. Fügt die Änderung genau an einer Position Text
+  ein, steht sie danach hinter dem eingefügten Text. Löschen leert einen
+  Cursor im gelöschten Zweig. Ein Cursor ohne Paar an seinem Ziel bleibt,
+  wie er ist; `nil` bleibt `nil`.
   """
-  @spec transform_cursor(State.cursor() | nil, change()) :: State.cursor() | nil
-  def transform_cursor(nil, _change), do: nil
+  @spec transform_cursor(State.cursor() | nil, change(), State.t()) :: State.cursor() | nil
+  def transform_cursor(nil, _change, _state), do: nil
 
-  def transform_cursor(cursor, %{"type" => type}) when type in ["create", "move", "check"],
-    do: cursor
+  def transform_cursor(cursor, %{"type" => type}, _state)
+      when type in ["create", "move", "check", "restore"],
+      do: cursor
 
-  def transform_cursor(cursor, %{"type" => "text", "edits" => edits}) do
+  def transform_cursor(cursor, %{"type" => "delete", "item" => item}, state),
+    do: if(in_branch?(state, cursor, item), do: nil, else: cursor)
+
+  def transform_cursor(cursor, %{"type" => "text", "edits" => edits}, _state) do
     Enum.reduce(edits, cursor, fn edit, cursor ->
       transform_cursor_at(cursor, State.target_from_wire(edit["target"]), edit["delta"])
     end)

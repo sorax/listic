@@ -139,6 +139,13 @@ defmodule Listic.ConnectionHelpers do
   @doc "Ein Abhaken: setzt abgehakt am Eintrag `item` auf `value`."
   def check_item(item, value), do: %{"type" => "check", "item" => item, "value" => value}
 
+  @doc "Ein Löschen: markiert den Eintrag `item`, mit frischer Ersatz-ID, wenn keine genannt ist."
+  def delete_item(item, replacement \\ Ecto.UUID.generate()),
+    do: %{"type" => "delete", "item" => item, "replacement" => replacement}
+
+  @doc "Ein Wiederherstellen: nimmt die Markierung des Eintrags `item` zurück."
+  def restore_item(item), do: %{"type" => "restore", "item" => item}
+
   @doc "Eine Text-Änderung, die an `at` Text einfügt."
   def insert(target, 0, text), do: text(target, [%{"insert" => text}])
   def insert(target, at, text), do: text(target, [%{"retain" => at}, %{"insert" => text}])
