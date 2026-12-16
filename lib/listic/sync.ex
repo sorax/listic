@@ -213,18 +213,17 @@ defmodule Listic.Sync do
   """
   @spec apply_change(State.t(), term()) :: {:ok, State.t()} | {:error, reason()}
   def apply_change(%State{} = state, change) do
-    cond do
-      not well_formed?(change) -> {:error, :malformed}
-      change["type"] == "text" -> apply_text(state, change["edits"])
-      change["type"] == "create" -> apply_create(state, change)
-      change["type"] == "move" -> apply_move(state, change)
-      change["type"] == "check" -> apply_check(state, change)
-      change["type"] == "delete" -> apply_delete(state, change)
-      change["type"] == "restore" -> apply_restore(state, change)
-      change["type"] == "split" -> apply_split(state, change)
-      change["type"] == "merge" -> apply_merge(state, change)
-    end
+    if well_formed?(change), do: apply_kind(state, change), else: {:error, :malformed}
   end
+
+  defp apply_kind(state, %{"type" => "text", "edits" => edits}), do: apply_text(state, edits)
+  defp apply_kind(state, %{"type" => "create"} = change), do: apply_create(state, change)
+  defp apply_kind(state, %{"type" => "move"} = change), do: apply_move(state, change)
+  defp apply_kind(state, %{"type" => "check"} = change), do: apply_check(state, change)
+  defp apply_kind(state, %{"type" => "delete"} = change), do: apply_delete(state, change)
+  defp apply_kind(state, %{"type" => "restore"} = change), do: apply_restore(state, change)
+  defp apply_kind(state, %{"type" => "split"} = change), do: apply_split(state, change)
+  defp apply_kind(state, %{"type" => "merge"} = change), do: apply_merge(state, change)
 
   # Verschmelzen versetzt Cursor im verschwundenen Eintrag um die Stelle in
   # das Ziel. Der Titel (`"title"`) ist kein Eintrag und deshalb kein Ziel.
