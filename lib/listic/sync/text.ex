@@ -101,6 +101,10 @@ defmodule Listic.Sync.Text do
     end
   end
 
+  @doc "Die Länge eines Texts in UTF-16-Einheiten."
+  @spec utf16_length(String.t()) :: non_neg_integer()
+  def utf16_length(text), do: div(byte_size(utf16(text)), 2)
+
   @doc """
   Ob eine Position im Text liegt und kein Zeichen aus zwei UTF-16-Einheiten
   durchschneidet.

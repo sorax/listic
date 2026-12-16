@@ -1127,6 +1127,156 @@
       "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
       "change": {"type": "split", "item": "a", "position": 1, "new_item": "00000000-0000-4000-8000-0000000000f1", "parent": null},
       "rejected": "malformed"
+    },
+    {
+      "name": "Verschmelzen hängt den Text an den Eintrag darüber an; der Eintrag verschwindet samt Haken, das Ziel behält seinen",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": " und Brot", "checked": true}, {"id": "c", "text": "Käse"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}, {"id": "c", "text": "Käse"}]}
+    },
+    {
+      "name": "Verschmelzen mit dem Elternteil, wenn der Eintrag sein erster Unter-Eintrag ist",
+      "state": {"title": "", "items": [{"id": "a", "text": "Brot", "children": [{"id": "b", "text": "korb"}, {"id": "c", "text": "Laib"}]}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 4},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Brotkorb", "children": [{"id": "c", "text": "Laib"}]}]}
+    },
+    {
+      "name": "Verschmelzen mit dem letzten sichtbaren Eintrag im Zweig des Geschwisters davor",
+      "state": {"title": "", "items": [{"id": "a", "text": "Obst", "children": [{"id": "x", "text": "Äpfel", "children": [{"id": "y", "text": "rot"}, {"id": "z", "text": "alt", "deleted": true}]}]}, {"id": "b", "text": " und grün"}]},
+      "change": {"type": "merge", "item": "b", "target": "y", "position": 3},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Obst", "children": [{"id": "x", "text": "Äpfel", "children": [{"id": "y", "text": "rot und grün"}, {"id": "z", "text": "alt", "deleted": true}]}]}]}
+    },
+    {
+      "name": "Verschmelzen über einen gelöschten Eintrag hinweg, der zwischen beiden steht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "z", "text": "weg", "deleted": true}, {"id": "b", "text": "brei"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milchbrei"}, {"id": "z", "text": "weg", "deleted": true}]}
+    },
+    {
+      "name": "Verschmelzen versetzt Cursor im verschwundenen Eintrag um die Stelle in das Ziel; andere bleiben",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": " und Brot"}], "cursors": {"c1": {"target": "b", "anchor": 1, "head": 4}, "c2": {"target": "a", "anchor": 2, "head": 5}, "c3": {"target": "title", "anchor": 0, "head": 0}}},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch und Brot"}], "cursors": {"c1": {"target": "a", "anchor": 6, "head": 9}, "c2": {"target": "a", "anchor": 2, "head": 5}, "c3": {"target": "title", "anchor": 0, "head": 0}}}
+    },
+    {
+      "name": "Verschmelzen mit Zeichen aus zwei UTF-16-Einheiten zählt die Stelle in UTF-16-Einheiten",
+      "state": {"title": "", "items": [{"id": "a", "text": "Brot 😀"}, {"id": "b", "text": "🍞!"}], "cursors": {"c1": {"target": "b", "anchor": 2, "head": 2}}},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 7},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Brot 😀🍞!"}], "cursors": {"c1": {"target": "a", "anchor": 9, "head": 9}}}
+    },
+    {
+      "name": "Verschmelzen hängt gelöschte Einträge unter dem verschwundenen als letzte unter das Ziel, samt allem darunter",
+      "state": {"title": "", "items": [{"id": "a", "text": "Brot", "children": [{"id": "z", "text": "alt", "deleted": true}]}, {"id": "b", "text": "korb", "children": [{"id": "d", "text": "weg", "deleted": true, "children": [{"id": "e", "text": "tief"}]}, {"id": "f", "text": "fort", "deleted": true}]}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 4},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Brotkorb", "children": [{"id": "z", "text": "alt", "deleted": true}, {"id": "d", "text": "weg", "deleted": true, "children": [{"id": "e", "text": "tief"}]}, {"id": "f", "text": "fort", "deleted": true}]}]}
+    },
+    {
+      "name": "Wiederherstellen eines gelöschten Eintrags, den ein Verschmelzen unter das Ziel gehängt hat",
+      "state": {"title": "", "items": [{"id": "a", "text": "Brotkorb", "children": [{"id": "z", "text": "alt", "deleted": true}, {"id": "d", "text": "weg", "deleted": true, "children": [{"id": "e", "text": "tief"}]}, {"id": "f", "text": "fort", "deleted": true}]}]},
+      "change": {"type": "restore", "item": "d"},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Brotkorb", "children": [{"id": "z", "text": "alt", "deleted": true}, {"id": "d", "text": "weg", "children": [{"id": "e", "text": "tief"}]}, {"id": "f", "text": "fort", "deleted": true}]}]}
+    },
+    {
+      "name": "Verschmelzen eines leeren Eintrags",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": ""}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "expected": {"title": "", "items": [{"id": "a", "text": "Milch"}]}
+    },
+    {
+      "name": "Abgelehnt: der verschmolzene Eintrag hat Unter-Einträge",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot", "children": [{"id": "c", "text": "Laib"}]}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "rejected": "has_children"
+    },
+    {
+      "name": "Abgelehnt: das Ziel ist nicht der Eintrag direkt darüber",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}, {"id": "c", "text": "Käse"}]},
+      "change": {"type": "merge", "item": "c", "target": "a", "position": 5},
+      "rejected": "not_above"
+    },
+    {
+      "name": "Abgelehnt: das Ziel steht direkt darunter",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "a", "target": "b", "position": 4},
+      "rejected": "not_above"
+    },
+    {
+      "name": "Abgelehnt: das Ziel ist ein Unter-Eintrag des Geschwisters davor, aber nicht der letzte sichtbare in dessen Zweig",
+      "state": {"title": "", "items": [{"id": "a", "text": "Obst", "children": [{"id": "x", "text": "Äpfel"}, {"id": "y", "text": "Birnen"}]}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "x", "position": 5},
+      "rejected": "not_above"
+    },
+    {
+      "name": "Abgelehnt: das Geschwister davor statt des letzten sichtbaren Eintrags in seinem Zweig",
+      "state": {"title": "", "items": [{"id": "a", "text": "Obst", "children": [{"id": "x", "text": "Äpfel"}]}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 4},
+      "rejected": "not_above"
+    },
+    {
+      "name": "Abgelehnt: ein Eintrag verschmilzt nicht mit sich selbst",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "b", "position": 4},
+      "rejected": "not_above"
+    },
+    {
+      "name": "Abgelehnt: der Titel ist kein Ziel",
+      "state": {"title": "Einkauf", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "merge", "item": "a", "target": "title", "position": 7},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: die Stelle ist kürzer als der Text des Ziels",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 4},
+      "rejected": "length_mismatch"
+    },
+    {
+      "name": "Abgelehnt: die Stelle liegt hinter dem Text des Ziels",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 6},
+      "rejected": "length_mismatch"
+    },
+    {
+      "name": "Abgelehnt: der verschmolzene Eintrag ist unbekannt",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "merge", "item": "x", "target": "a", "position": 5},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: das Ziel ist unbekannt",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}]},
+      "change": {"type": "merge", "item": "a", "target": "x", "position": 0},
+      "rejected": "unknown_item"
+    },
+    {
+      "name": "Abgelehnt: der verschmolzene Eintrag gilt als gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch"}, {"id": "p", "text": "", "deleted": true, "children": [{"id": "b", "text": "Brot"}]}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt: das Ziel ist gelöscht",
+      "state": {"title": "", "items": [{"id": "a", "text": "Milch", "deleted": true}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 5},
+      "rejected": "deleted_item"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: negative Stelle beim Verschmelzen",
+      "state": {"title": "", "items": [{"id": "a", "text": ""}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": -1},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: das Ziel des Verschmelzens fehlt",
+      "state": {"title": "", "items": [{"id": "a", "text": ""}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "position": 0},
+      "rejected": "malformed"
+    },
+    {
+      "name": "Abgelehnt als fehlerhaft aufgebaut: zusätzlicher Schlüssel am Verschmelzen",
+      "state": {"title": "", "items": [{"id": "a", "text": ""}, {"id": "b", "text": "Brot"}]},
+      "change": {"type": "merge", "item": "b", "target": "a", "position": 0, "new_item": "00000000-0000-4000-8000-0000000000f1"},
+      "rejected": "malformed"
     }
   ],
   "transform": [

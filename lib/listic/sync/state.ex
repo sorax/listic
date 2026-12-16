@@ -243,6 +243,66 @@ defmodule Listic.Sync.State do
   end
 
   @doc """
+  Verschmilzt den Eintrag `id` mit dem Eintrag `target`; beide muss es
+  geben. Der Text von `id` kommt hinter den von `target`, die Unter-Einträge
+  von `id` hängen in ihrer Reihenfolge als letzte unter `target`, und `id`
+  verschwindet aus dem Stand. Cursor bleiben, wie sie sind.
+  """
+  @spec merge_item(t(), item_id(), item_id()) :: t()
+  def merge_item(state, id, target) do
+    %{parent: parent, text: text} = Map.fetch!(state.items, id)
+    {moved, children} = Map.pop(state.children, id, [])
+
+    items =
+      Enum.reduce(moved, Map.delete(state.items, id), fn child, items ->
+        Map.update!(items, child, &%{&1 | parent: target})
+      end)
+
+    children =
+      children
+      |> Map.update!(parent, &List.delete(&1, id))
+      |> then(fn children ->
+        if moved == [], do: children, else: Map.update(children, target, moved, &(&1 ++ moved))
+      end)
+
+    put_text(
+      %{state | items: items, children: children},
+      target,
+      state.items[target].text <> text
+    )
+  end
+
+  @doc """
+  Der sichtbare Eintrag direkt über dem Eintrag `id`, den es geben muss, in
+  der Reihenfolge der Anzeige: der letzte sichtbare Eintrag im Zweig des
+  sichtbaren Geschwisters davor, ohne solches das Elternteil; auf oberster
+  Ebene ohne sichtbares Geschwister davor `nil`.
+  """
+  @spec item_above(t(), item_id()) :: item_id() | nil
+  def item_above(state, id) do
+    parent = Map.fetch!(state.items, id).parent
+
+    previous =
+      state.children
+      |> Map.get(parent, [])
+      |> Enum.take_while(&(&1 != id))
+      |> Enum.reverse()
+      |> Enum.find(&(not state.items[&1].deleted))
+
+    if previous, do: last_in_branch(state, previous), else: parent
+  end
+
+  defp last_in_branch(state, id) do
+    last =
+      state.children
+      |> Map.get(id, [])
+      |> Enum.reverse()
+      |> Enum.find(&(not state.items[&1].deleted))
+
+    if last, do: last_in_branch(state, last), else: id
+  end
+
+  @doc """
   Der Eintrag `id` und alle Einträge über ihm, vom Eintrag aufwärts; für
   `nil`, die oberste Ebene, keiner. Der Eintrag muss existieren.
   """

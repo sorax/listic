@@ -8,8 +8,8 @@ defmodule Listic.Sync do
 
   ## Datenform der Änderungen
 
-  Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Bisher gibt es
-  sieben Arten.
+  Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Es gibt acht
+  Arten.
 
   „Text ändern“:
 
@@ -78,6 +78,18 @@ defmodule Listic.Sync do
   Stelle liegt zwischen 0 und der Textlänge, beide eingeschlossen, gezählt in
   UTF-16-Einheiten.
 
+  „Verschmelzen“:
+
+      {"type": "merge", "item": "b", "target": "a", "position": 5}
+
+  hängt den Text des Eintrags `item` an den des Ziels `target` an; der
+  Eintrag verschwindet endgültig aus dem Stand. Gelöschte Einträge unter ihm
+  hängen danach in ihrer Reihenfolge als letzte unter dem Ziel und bleiben
+  wiederherstellbar. Die Stelle `position` ist die Länge des Ziel-Texts
+  davor, gezählt in UTF-16-Einheiten. Das gilt nur, wenn der Eintrag keine
+  sichtbaren Unter-Einträge hat und das Ziel der sichtbare Eintrag direkt
+  über ihm ist; der Titel ist kein Ziel.
+
   Kennung, Prozess-Kennung und Revision gehören nicht zur Änderung selbst,
   sondern zu ihrem Einreichen beim Listen-Prozess.
   """
@@ -95,7 +107,8 @@ defmodule Listic.Sync do
   - `:unknown_item`: Ein genannter Eintrag existiert nicht.
   - `:deleted_item`: Ein genannter Eintrag gilt als gelöscht.
   - `:length_mismatch`: Ein Delta oder die Stelle eines Teilens reicht über das
-    Textende hinaus.
+    Textende hinaus, oder die Stelle eines Verschmelzens ist nicht die Länge
+    des Ziel-Texts.
   - `:split_surrogate`: Eine Position durchschneidet ein Zeichen aus zwei UTF-16-Einheiten.
   - `:line_break`: Ein Text enthielte danach einen Zeilenumbruch.
   - `:nul_character`: Ein Text enthielte danach ein NUL-Zeichen, das Postgres
@@ -105,6 +118,9 @@ defmodule Listic.Sync do
   - `:cycle`: Das neue Elternteil eines Verschiebens ist der Eintrag selbst oder
     einer der Einträge darunter.
   - `:not_deleted`: Der wiederhergestellte Eintrag wurde nicht selbst gelöscht.
+  - `:has_children`: Der verschmolzene Eintrag hat sichtbare Unter-Einträge.
+  - `:not_above`: Das Ziel eines Verschmelzens ist nicht der sichtbare Eintrag
+    direkt über dem verschmolzenen.
   """
   @type reason ::
           :malformed
@@ -118,6 +134,8 @@ defmodule Listic.Sync do
           | :not_a_child
           | :cycle
           | :not_deleted
+          | :has_children
+          | :not_above
 
   @doc """
   Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
@@ -160,6 +178,14 @@ defmodule Listic.Sync do
              is_binary(new_item),
       do: uuid?(new_item)
 
+  def well_formed?(
+        %{"type" => "merge", "item" => item, "target" => target, "position" => position} =
+          change
+      )
+      when map_size(change) == 4 and is_binary(item) and is_binary(target) and
+             is_integer(position) and position >= 0,
+      do: true
+
   def well_formed?(%{"type" => "restore", "item" => item} = change)
       when map_size(change) == 2 and is_binary(item),
       do: true
@@ -196,8 +222,42 @@ defmodule Listic.Sync do
       change["type"] == "delete" -> apply_delete(state, change)
       change["type"] == "restore" -> apply_restore(state, change)
       change["type"] == "split" -> apply_split(state, change)
+      change["type"] == "merge" -> apply_merge(state, change)
     end
   end
+
+  # Verschmelzen versetzt Cursor im verschwundenen Eintrag um die Stelle in
+  # das Ziel. Der Titel (`"title"`) ist kein Eintrag und deshalb kein Ziel.
+  defp apply_merge(state, %{"item" => item, "target" => target, "position" => position}) do
+    with :ok <- check_target(state, item),
+         :ok <- check_target(state, target),
+         :ok <- check_no_visible_children(state, item),
+         :ok <- check_above(state, item, target),
+         :ok <- check_length(state.items[target].text, position) do
+      state = State.merge_item(state, item, target)
+
+      cursors =
+        Map.new(state.cursors, fn {connection, cursor} ->
+          {connection, merge_cursor(cursor, item, target, position)}
+        end)
+
+      {:ok, %{state | cursors: cursors}}
+    end
+  end
+
+  defp merge_cursor(%{target: item} = cursor, item, target, position),
+    do: %{target: target, anchor: cursor.anchor + position, head: cursor.head + position}
+
+  defp merge_cursor(cursor, _item, _target, _position), do: cursor
+
+  defp check_no_visible_children(state, item),
+    do: if(State.visible_children?(state, item), do: {:error, :has_children}, else: :ok)
+
+  defp check_above(state, item, target),
+    do: if(State.item_above(state, item) == target, do: :ok, else: {:error, :not_above})
+
+  defp check_length(text, position),
+    do: if(Text.utf16_length(text) == position, do: :ok, else: {:error, :length_mismatch})
 
   # Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
   defp apply_split(state, %{"item" => item, "position" => position, "new_item" => new_item}) do
@@ -371,7 +431,8 @@ defmodule Listic.Sync do
   denselben Regeln wie `apply_change/2`; `state` ist der Stand, auf den die
   Änderung angewendet wurde. Fügt die Änderung genau an einer Position Text
   ein, steht sie danach hinter dem eingefügten Text. Teilen versetzt
-  Positionen hinter der Stelle in den neuen Eintrag. Löschen leert einen
+  Positionen hinter der Stelle in den neuen Eintrag, Verschmelzen Positionen
+  im verschwundenen Eintrag um die Stelle in das Ziel. Löschen leert einen
   Cursor im gelöschten Zweig. Ein Cursor ohne Paar an seinem Ziel bleibt,
   wie er ist; `nil` bleibt `nil`.
   """
@@ -387,6 +448,9 @@ defmodule Listic.Sync do
 
   def transform_cursor(cursor, %{"type" => "split"} = change, _state),
     do: split_cursor(cursor, change["item"], change["position"], change["new_item"])
+
+  def transform_cursor(cursor, %{"type" => "merge"} = change, _state),
+    do: merge_cursor(cursor, change["item"], change["target"], change["position"])
 
   def transform_cursor(cursor, %{"type" => "text", "edits" => edits}, _state) do
     Enum.reduce(edits, cursor, fn edit, cursor ->

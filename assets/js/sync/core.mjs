@@ -48,16 +48,27 @@
 //
 //     {"type": "split", "item": "a", "position": 5, "new_item": "<neue ID>"}
 //
+// und „Verschmelzen“, das den Text des Eintrags `item` an den des Ziels
+// `target` anhängt; der Eintrag verschwindet endgültig. Gelöschte Einträge
+// unter ihm hängen danach als letzte unter dem Ziel. Die Stelle `position`
+// ist die Länge des Ziel-Texts davor. Das gilt nur, wenn der Eintrag keine
+// sichtbaren Unter-Einträge hat und das Ziel der sichtbare Eintrag direkt
+// über ihm ist; der Titel ist kein Ziel:
+//
+//     {"type": "merge", "item": "b", "target": "a", "position": 5}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
-// `not_a_child`, `cycle`, `not_deleted`.
+// `not_a_child`, `cycle`, `not_deleted`, `has_children`, `not_above`.
 
 import {
   TITLE,
   anyVisible,
   insertItem,
   isDeleted,
+  itemAbove,
+  mergeItem,
   moveItem,
   putChecked,
   putDeleted,
@@ -86,6 +97,7 @@ export function wellFormed(change) {
   if (change.type === "delete") return wellFormedDelete(change)
   if (change.type === "restore") return wellFormedRestore(change)
   if (change.type === "split") return wellFormedSplit(change)
+  if (change.type === "merge") return wellFormedMerge(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -140,6 +152,16 @@ function wellFormedSplit(change) {
   )
 }
 
+function wellFormedMerge(change) {
+  return (
+    Object.keys(change).length === 4 &&
+    typeof change.item === "string" &&
+    typeof change.target === "string" &&
+    Number.isSafeInteger(change.position) &&
+    change.position >= 0
+  )
+}
+
 // Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
 function wellFormedPlacement(change) {
   const optionalId = (id) => id === null || typeof id === "string"
@@ -174,6 +196,7 @@ export function applyChange(state, change) {
   if (change.type === "delete") return applyDelete(state, change)
   if (change.type === "restore") return applyRestore(state, change)
   if (change.type === "split") return applySplit(state, change)
+  if (change.type === "merge") return applyMerge(state, change)
 
   return applyText(state, change, checkTarget)
 }
@@ -280,6 +303,31 @@ function applyRestore(state, {item}) {
   return {ok: true, state: putDeleted(state, item, false)}
 }
 
+// Verschmelzen versetzt Cursor im verschwundenen Eintrag um die Stelle in das
+// Ziel. Der Titel (`"title"`) ist kein Eintrag und deshalb kein Ziel.
+function applyMerge(state, change) {
+  const {item, target, position} = change
+  const error = checkItem(state, item) || checkItem(state, target)
+  if (error) return {ok: false, error}
+
+  if (visibleChildren(state, item)) return {ok: false, error: "has_children"}
+  if (itemAbove(state, item) !== target) return {ok: false, error: "not_above"}
+  if (state.items.get(target).text.length !== position) return {ok: false, error: "length_mismatch"}
+
+  const merged = mergeItem(state, item, target)
+  const cursors = {}
+  for (const [connection, cursor] of Object.entries(merged.cursors)) {
+    cursors[connection] = mergeCursor(cursor, change)
+  }
+
+  return {ok: true, state: {...merged, cursors}}
+}
+
+function mergeCursor(cursor, {item, target, position}) {
+  if (cursor.target !== item) return cursor
+  return {target, anchor: cursor.anchor + position, head: cursor.head + position}
+}
+
 // Teilen versetzt Cursor hinter der Stelle in den neuen Eintrag.
 function applySplit(state, change) {
   const {item} = change
@@ -356,13 +404,15 @@ function checkItem(state, id) {
 
 // Rechnet eine Auswahl an einer richtig aufgebauten Änderung um; `state`
 // ist der Stand, auf den die Änderung angewendet wird. Teilen versetzt
-// Positionen hinter der Stelle in den neuen Eintrag. Löschen leert eine
+// Positionen hinter der Stelle in den neuen Eintrag, Verschmelzen Positionen
+// im verschwundenen Eintrag um die Stelle in das Ziel. Löschen leert eine
 // Auswahl im gelöschten Zweig (`null`). Eine Auswahl ohne Paar an ihrem Ziel
 // bleibt, wie sie ist; Anlegen, Verschieben, Abhaken und Wiederherstellen
 // lassen sie unverändert.
 export function transformCursor(cursor, change, state) {
   if (change.type === "delete") return inBranch(state, cursor, change.item) ? null : cursor
   if (change.type === "split") return splitCursor(cursor, change)
+  if (change.type === "merge") return mergeCursor(cursor, change)
   if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
