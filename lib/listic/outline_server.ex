@@ -20,9 +20,12 @@ defmodule Listic.OutlineServer do
   - `{:rejected, %{id: kennung, reason: reason}}`: die Ablehnung einer
     eigenen Änderung, nur an den Absender (Gründe in `Listic.Sync`).
   - `:stale`: Prozess-Kennung oder Verlauf passen nicht zu einer eingereichten
-    Änderung, nur an den Absender.
+    Änderung oder Cursor-Meldung, nur an den Absender.
+  - `{:cursor, %{connection: id, cursor: cursor}}`: der Cursor einer anderen
+    Verbindung, auf den aktuellen Stand nachgezogen; `nil` ist ein leerer
+    Cursor.
   - `{:joined, connection}` und `{:left, %{id: id}}`: eine andere Verbindung
-    ist gekommen oder gegangen.
+    ist gekommen oder gegangen. Mit ihr geht auch ihr Cursor.
 
   Angenommene Änderungen bleiben mindestens 60 Sekunden im Verlauf, damit
   später eintreffende Änderungen an ihnen nachgezogen werden können.
@@ -128,6 +131,27 @@ defmodule Listic.OutlineServer do
     GenServer.cast(server, {:submit, self(), submission})
   end
 
+  @doc """
+  Meldet den Cursor der Verbindung: eine Auswahl `%{target: ziel, anchor:
+  anfang, head: ende}` oder `nil` für einen leeren Cursor, mit der
+  Prozess-Kennung und der Revision, auf der sie gemessen wurde.
+
+  Der Listen-Prozess zieht die Auswahl an allen seither angenommenen
+  Änderungen nach und verteilt sie an die anderen Verbindungen. Zeigt sie
+  danach auf keinen gültigen Platz oder ist sie fehlerhaft aufgebaut,
+  verwirft er sie still. Passen Prozess-Kennung oder Verlauf nicht, kommt
+  „veraltet“ im Strom. Eine Cursor-Meldung ist keine Änderung und erhöht die
+  Revision nicht.
+  """
+  @spec report_cursor(pid(), %{
+          process: String.t(),
+          revision: integer(),
+          cursor: State.cursor() | nil
+        }) :: :ok
+  def report_cursor(server, report) when is_map(report) do
+    GenServer.cast(server, {:cursor, self(), report})
+  end
+
   @doc "Verlässt die Liste; die übrigen Verbindungen erfahren es im Strom."
   @spec leave(pid()) :: :ok
   def leave(server), do: GenServer.cast(server, {:leave, self()})
@@ -216,6 +240,13 @@ defmodule Listic.OutlineServer do
   def handle_cast({:submit, pid, submission}, server) do
     case Map.fetch(server.connections, pid) do
       {:ok, connection} -> {:noreply, submit_change(server, connection, submission)}
+      :error -> {:noreply, server}
+    end
+  end
+
+  def handle_cast({:cursor, pid, report}, server) do
+    case Map.fetch(server.connections, pid) do
+      {:ok, connection} -> {:noreply, report_cursor(server, connection, report)}
       :error -> {:noreply, server}
     end
   end
@@ -372,6 +403,44 @@ defmodule Listic.OutlineServer do
     end
   end
 
+  defp report_cursor(server, connection, report) do
+    with {:ok, revision, cursor} <- check_report(server, report),
+         {:ok, later} <- history_since(server, revision),
+         cursor = Enum.reduce(later, cursor, &Sync.transform_cursor(&2, &1.change)),
+         true <- cursor == nil or State.valid_cursor?(server.state, cursor) do
+      server = %{server | state: State.put_cursor(server.state, connection.id, cursor)}
+
+      broadcast_others(
+        server,
+        connection,
+        {:cursor, %{connection: connection.id, cursor: cursor}}
+      )
+
+      server
+    else
+      :stale ->
+        notify(server, connection, :stale)
+        server
+
+      _discarded ->
+        server
+    end
+  end
+
+  defp check_report(%{process: process}, %{process: process} = report) do
+    case report do
+      %{revision: revision, cursor: cursor} when is_integer(revision) ->
+        if cursor == nil or State.well_formed_cursor?(cursor),
+          do: {:ok, revision, cursor},
+          else: :malformed
+
+      _missing ->
+        :malformed
+    end
+  end
+
+  defp check_report(_server, _report), do: :stale
+
   defp check_submission(server, %{process: process} = submission)
        when process == server.process do
     case submission do
@@ -444,6 +513,14 @@ defmodule Listic.OutlineServer do
 
   defp broadcast(server, event) do
     for {_pid, connection} <- server.connections, do: notify(server, connection, event)
+    :ok
+  end
+
+  defp broadcast_others(server, sender, event) do
+    for {_pid, connection} <- server.connections, connection.id != sender.id do
+      notify(server, connection, event)
+    end
+
     :ok
   end
 

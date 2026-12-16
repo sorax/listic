@@ -4,7 +4,8 @@ defmodule Listic.ConnectionHelpers do
 
   Jede Verbindung läuft in einem eigenen Prozess. Sie leitet alles, was sie
   vom Listen-Prozess bekommt, als `{:stream, pid, event}` an den Test weiter
-  und reicht auf Zuruf ein, tritt erneut bei oder verlässt die Liste.
+  und reicht auf Zuruf ein, meldet ihren Cursor, tritt erneut bei oder
+  verlässt die Liste.
 
   Der Listen-Prozess schreibt über die Datenbankverbindung des Tests. Am
   Testende wird er beendet, nachdem die Verbindungen beendet sind und bevor
@@ -72,6 +73,10 @@ defmodule Listic.ConnectionHelpers do
         OutlineServer.submit(server, submission)
         relay(test, server)
 
+      {:cursor, report} ->
+        OutlineServer.report_cursor(server, report)
+        relay(test, server)
+
       {:join, outline_id, editor} ->
         {:ok, joined} = OutlineServer.join(outline_id, editor)
         send(test, {:joined, self(), joined})
@@ -105,6 +110,17 @@ defmodule Listic.ConnectionHelpers do
     send(
       connection.pid,
       {:submit, %{id: id, process: connection.joined.process, revision: revision, change: change}}
+    )
+  end
+
+  @doc """
+  Lässt die Verbindung ihren Cursor melden, gemessen auf `revision`; `nil`
+  meldet einen leeren Cursor.
+  """
+  def report_cursor(connection, revision, cursor) do
+    send(
+      connection.pid,
+      {:cursor, %{process: connection.joined.process, revision: revision, cursor: cursor}}
     )
   end
 

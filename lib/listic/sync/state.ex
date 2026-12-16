@@ -30,6 +30,8 @@ defmodule Listic.Sync.State do
   UTF-16-Einheiten. Eine Verbindung ohne Cursor fehlt in `cursors`.
   """
 
+  alias Listic.Sync.Text
+
   @enforce_keys [:title]
   defstruct title: "", items: %{}, children: %{nil => []}, cursors: %{}
 
@@ -176,6 +178,43 @@ defmodule Listic.Sync.State do
   def deleted?(state, id) do
     item = Map.fetch!(state.items, id)
     item.deleted or (item.parent != nil and deleted?(state, item.parent))
+  end
+
+  @doc """
+  Ob ein Cursor richtig aufgebaut ist: ein Ziel (`:title` oder eine
+  Eintrags-ID) mit Anfang und Ende als nicht negative ganze Zahlen, ohne
+  weitere Schlüssel. Ob er auf einen gültigen Platz zeigt, prüft
+  `valid_cursor?/2`.
+  """
+  @spec well_formed_cursor?(term()) :: boolean()
+  def well_formed_cursor?(%{target: target, anchor: anchor, head: head} = cursor)
+      when map_size(cursor) == 3 and (target == :title or is_binary(target)) and
+             is_integer(anchor) and anchor >= 0 and is_integer(head) and head >= 0,
+      do: true
+
+  def well_formed_cursor?(_cursor), do: false
+
+  @doc """
+  Ob ein richtig aufgebauter Cursor auf einen gültigen Platz zeigt: Sein Ziel
+  ist der Titel oder ein Eintrag, der nicht als gelöscht gilt, und Anfang
+  und Ende liegen im Text, ohne ein Zeichen aus zwei UTF-16-Einheiten zu
+  durchschneiden.
+  """
+  @spec valid_cursor?(t(), cursor()) :: boolean()
+  def valid_cursor?(state, %{target: target, anchor: anchor, head: head}) do
+    with true <-
+           target == :title or (Map.has_key?(state.items, target) and not deleted?(state, target)),
+         {:ok, text} <- fetch_text(state, target) do
+      Text.boundary?(text, anchor) and Text.boundary?(text, head)
+    end
+  end
+
+  @doc "Setzt den Cursor einer Verbindung; `nil` entfernt ihn."
+  @spec put_cursor(t(), String.t(), cursor() | nil) :: t()
+  def put_cursor(state, connection, nil), do: drop_cursor(state, connection)
+
+  def put_cursor(state, connection, cursor) do
+    %{state | cursors: Map.put(state.cursors, connection, cursor)}
   end
 
   @doc "Entfernt den Cursor einer Verbindung."
