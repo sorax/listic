@@ -202,8 +202,8 @@ defmodule Listic.OutlineServerCursorTest do
       report_cursor(alice, 1, %{target: item, anchor: 1, head: 4})
       assert {:cursor, _alice} = next_event(bob)
 
-      submit(bob, "b2", 1, check(item, true))
-      submit(bob, "b3", 2, check(item, false))
+      submit(bob, "b2", 1, check_item(item, true))
+      submit(bob, "b3", 2, check_item(item, false))
 
       for revision <- 2..3, connection <- [alice, bob] do
         assert {:accepted, %{revision: ^revision}} = next_event(connection)

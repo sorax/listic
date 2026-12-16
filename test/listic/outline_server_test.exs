@@ -307,8 +307,8 @@ defmodule Listic.OutlineServerTest do
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
 
-      submit(alice, "a1", 0, check(item.id, true))
-      submit(bob, "b1", 0, check(item.id, false))
+      submit(alice, "a1", 0, check_item(item.id, true))
+      submit(bob, "b1", 0, check_item(item.id, false))
 
       [{via_alice, later}, {via_bob, later}] =
         for connection <- [alice, bob] do
@@ -332,10 +332,10 @@ defmodule Listic.OutlineServerTest do
       gone = seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
       alice = connect(outline.id, @alice)
 
-      submit(alice, "a1", 0, check(gone.id, true))
+      submit(alice, "a1", 0, check_item(gone.id, true))
       assert next_event(alice) == {:rejected, %{id: "a1", reason: :deleted_item}}
 
-      submit(alice, "a2", 0, check(Ecto.UUID.generate(), true))
+      submit(alice, "a2", 0, check_item(Ecto.UUID.generate(), true))
       assert next_event(alice) == {:rejected, %{id: "a2", reason: :unknown_item}}
 
       state = connect(outline.id, @bob).joined.state

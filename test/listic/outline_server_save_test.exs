@@ -322,10 +322,10 @@ defmodule Listic.OutlineServerSaveTest do
       fresh = Ecto.UUID.generate()
 
       changes = [
-        check(first.id, true),
-        check(done.id, false),
+        check_item(first.id, true),
+        check_item(done.id, false),
         create(fresh, nil, done.id),
-        check(fresh, true)
+        check_item(fresh, true)
       ]
 
       for {change, revision} <- Enum.with_index(changes) do
@@ -346,7 +346,7 @@ defmodule Listic.OutlineServerSaveTest do
 
       # Ein Haken nach dem Schreiben wird erneut geschrieben.
       bob = connect(outline.id, @bob)
-      submit(bob, "k-uncheck", 0, check(first.id, false))
+      submit(bob, "k-uncheck", 0, check_item(first.id, false))
       assert {:accepted, %{revision: 1}} = next_event(bob)
 
       assert %{"items" => [%{"id" => ^first_id, "checked" => false} | _rest]} =

@@ -137,7 +137,7 @@ defmodule Listic.ConnectionHelpers do
     do: %{"type" => "move", "item" => item, "parent" => parent, "after" => predecessor}
 
   @doc "Ein Abhaken: setzt abgehakt am Eintrag `item` auf `value`."
-  def check(item, value), do: %{"type" => "check", "item" => item, "value" => value}
+  def check_item(item, value), do: %{"type" => "check", "item" => item, "value" => value}
 
   @doc "Eine Text-Änderung, die an `at` Text einfügt."
   def insert(target, 0, text), do: text(target, [%{"insert" => text}])
