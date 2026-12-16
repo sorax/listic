@@ -69,6 +69,7 @@ import {
 import {
   applyDelta,
   isPlainObject,
+  splitDelta,
   splitText,
   transformDeltas,
   transformPosition,
@@ -334,12 +335,14 @@ function checkItem(state, id) {
 }
 
 // Rechnet eine Auswahl an einer richtig aufgebauten Änderung um; `state`
-// ist der Stand, auf den die Änderung angewendet wird. Löschen leert eine
+// ist der Stand, auf den die Änderung angewendet wird. Teilen versetzt
+// Positionen hinter der Stelle in den neuen Eintrag. Löschen leert eine
 // Auswahl im gelöschten Zweig (`null`). Eine Auswahl ohne Paar an ihrem Ziel
 // bleibt, wie sie ist; Anlegen, Verschieben, Abhaken und Wiederherstellen
 // lassen sie unverändert.
 export function transformCursor(cursor, change, state) {
   if (change.type === "delete") return inBranch(state, cursor, change.item) ? null : cursor
+  if (change.type === "split") return splitCursor(cursor, change)
   if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
@@ -369,11 +372,27 @@ function transformCursors(state, target, delta) {
 // die spätere so, dass sie nach der früheren gilt. Nachziehen lehnt nie ab;
 // beide Änderungen müssen richtig aufgebaut sein (`wellFormed`).
 //
+// Text an X und Teilen von X: Die Text-Änderung wird an der Stelle
+// aufgetrennt, die Stelle wird wie ein Cursor umgerechnet, unabhängig davon,
+// welche früher eingereiht ist. Teilen von X an Teilen von X: Das mit der
+// größeren Stelle zielt auf den neuen Eintrag des anderen, seine Stelle sinkt
+// um dessen Stelle; bei gleicher Stelle gilt das für das früher eingereihte.
+// Das andere bleibt unverändert.
+//
 // Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
-// Anwenden auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt
-// unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der später
-// eingereihten.
+// Anwenden auf dem aktuellen Stand. Jedes übrige Paar bleibt unverändert.
+// Haken zwei denselben Eintrag um, gilt so der Wert der später eingereihten.
 export function transform(earlier, later) {
+  if (earlier.type === "text" && later.type === "split") return [splitEdits(earlier, later), shiftSplit(later, earlier)]
+  if (earlier.type === "split" && later.type === "text") return [shiftSplit(earlier, later), splitEdits(later, earlier)]
+
+  if (earlier.type === "split" && later.type === "split") {
+    if (earlier.item !== later.item) return [earlier, later]
+    return earlier.position >= later.position
+      ? [splitBehind(earlier, later), later]
+      : [earlier, splitBehind(later, earlier)]
+  }
+
   if (earlier.type !== "text" || later.type !== "text") return [earlier, later]
 
   const earlierDeltas = new Map(earlier.edits.map(({target, delta}) => [target, delta]))
@@ -383,6 +402,36 @@ export function transform(earlier, later) {
     transformEdits(earlier, laterDeltas, (own, other) => transformDeltas(own, other)[0]),
     transformEdits(later, earlierDeltas, (own, other) => transformDeltas(other, own)[1]),
   ]
+}
+
+// Trennt das Paar am geteilten Eintrag an der Stelle in zwei Paare: Was davor
+// liegt, bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen. Trägt
+// die Text-Änderung schon ein Paar für den neuen Eintrag, ist auf dem
+// gemeinsamen Stand eine der beiden ungültig: Entweder gibt es den Eintrag
+// dort, oder seine ID ist frei. Die Text-Änderung bleibt dann unverändert,
+// damit je Ziel höchstens ein Paar steht.
+function splitEdits(text, {item, position, new_item: newItem}) {
+  if (text.edits.some(({target}) => target === newItem)) return text
+
+  const edits = text.edits.flatMap((edit) => {
+    if (edit.target !== item) return [edit]
+
+    const [front, back] = splitDelta(edit.delta, position)
+    return [{...edit, delta: front}, {target: newItem, delta: back}]
+  })
+
+  return {...text, edits}
+}
+
+function shiftSplit(split, text) {
+  const edit = text.edits.find(({target}) => target === split.item)
+  return edit ? {...split, position: transformPosition(split.position, edit.delta)} : split
+}
+
+// Das Teilen `split` zielt auf den neuen Eintrag von `other`, das an einer
+// Stelle davor teilt.
+function splitBehind(split, other) {
+  return {...split, item: other.new_item, position: split.position - other.position}
 }
 
 // Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am selben

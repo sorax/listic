@@ -95,6 +95,36 @@ export function transformDeltas(earlier, later) {
   ]
 }
 
+// Trennt ein Delta an einer Position des Texts, auf dem es gilt, in den Teil
+// davor und den dahinter, wie Teilen den Text trennt. Der vordere Teil gilt
+// auf dem Text bis zur Position, der hintere auf dem Text ab ihr. Eine
+// Einfügung genau an der Position gehört zum vorderen Teil; ein `retain` oder
+// `delete` über die Position hinweg wird aufgeteilt. Beide Teile haben die
+// Normalform von `quill-delta`, wie `Listic.Sync.Text.split_delta/2`.
+export function splitDelta(delta, position) {
+  const front = new Delta()
+  const back = new Delta()
+  let offset = 0
+
+  for (const op of delta.reduce((normal, op) => normal.push(op), new Delta()).ops) {
+    if ("insert" in op) {
+      if (offset <= position) front.push(op)
+      else back.push(op)
+      continue
+    }
+
+    const kind = "retain" in op ? "retain" : "delete"
+    const count = op[kind]
+    const before = Math.max(Math.min(count, position - offset), 0)
+
+    if (before > 0) front.push({[kind]: before})
+    if (count > before) back.push({[kind]: count - before})
+    offset += count
+  }
+
+  return [front.chop().ops, back.chop().ops]
+}
+
 // Fasst zwei aufeinanderfolgende Deltas am selben Text zu einem zusammen.
 export function composeDeltas(first, second) {
   return new Delta(first).compose(new Delta(second)).ops

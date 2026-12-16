@@ -140,6 +140,41 @@ defmodule Listic.Sync.Text do
      normalize(Delta.transform(earlier, later, true))}
   end
 
+  @doc """
+  Trennt ein Delta an einer Position des Texts, auf dem es gilt, in den Teil
+  davor und den dahinter, wie Teilen den Text trennt.
+
+  Der vordere Teil gilt auf dem Text bis zur Position, der hintere auf dem
+  Text ab ihr. Eine Einfügung genau an der Position gehört zum vorderen Teil;
+  ein `retain` oder `delete` über die Position hinweg wird aufgeteilt. Beide
+  Teile haben die Normalform von `quill-delta`, wie bei `transform/2`.
+  """
+  @spec split_delta(delta(), non_neg_integer()) :: {delta(), delta()}
+  def split_delta(delta, position) do
+    {front, back, _offset} =
+      delta
+      |> normalize()
+      |> Enum.reduce({[], [], 0}, fn op, acc -> split_op(op, acc, position) end)
+
+    {front |> Enum.reverse() |> normalize(), back |> Enum.reverse() |> normalize()}
+  end
+
+  defp split_op(%{"insert" => _} = op, {front, back, offset}, position) do
+    if offset <= position,
+      do: {[op | front], back, offset},
+      else: {front, [op | back], offset}
+  end
+
+  defp split_op(op, {front, back, offset}, position) do
+    [{kind, count}] = Map.to_list(op)
+    before = count |> min(position - offset) |> max(0)
+
+    {prepend(front, kind, before), prepend(back, kind, count - before), offset + count}
+  end
+
+  defp prepend(ops, _kind, 0), do: ops
+  defp prepend(ops, kind, count), do: [%{kind => count} | ops]
+
   # Baut das Delta Op für Op auf wie `push` und `chop` in `quill-delta`.
   # `delta` stellt ein Einfügen nach einem Löschen nicht um.
   defp normalize(delta) do

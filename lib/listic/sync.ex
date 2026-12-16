@@ -370,7 +370,8 @@ defmodule Listic.Sync do
   Rechnet einen Cursor an einer richtig aufgebauten Änderung um, nach
   denselben Regeln wie `apply_change/2`; `state` ist der Stand, auf den die
   Änderung angewendet wurde. Fügt die Änderung genau an einer Position Text
-  ein, steht sie danach hinter dem eingefügten Text. Löschen leert einen
+  ein, steht sie danach hinter dem eingefügten Text. Teilen versetzt
+  Positionen hinter der Stelle in den neuen Eintrag. Löschen leert einen
   Cursor im gelöschten Zweig. Ein Cursor ohne Paar an seinem Ziel bleibt,
   wie er ist; `nil` bleibt `nil`.
   """
@@ -383,6 +384,9 @@ defmodule Listic.Sync do
 
   def transform_cursor(cursor, %{"type" => "delete", "item" => item}, state),
     do: if(in_branch?(state, cursor, item), do: nil, else: cursor)
+
+  def transform_cursor(cursor, %{"type" => "split"} = change, _state),
+    do: split_cursor(cursor, change["item"], change["position"], change["new_item"])
 
   def transform_cursor(cursor, %{"type" => "text", "edits" => edits}, _state) do
     Enum.reduce(edits, cursor, fn edit, cursor ->
@@ -419,11 +423,70 @@ defmodule Listic.Sync do
      transform_edits(later, earlier_deltas, &elem(Text.transform(&2, &1), 1))}
   end
 
+  # Text an X und Teilen von X: Die Text-Änderung wird an der Stelle
+  # aufgetrennt, die Stelle wird wie ein Cursor umgerechnet. Das gilt
+  # unabhängig davon, welche früher eingereiht ist.
+  def transform(%{"type" => "text"} = earlier, %{"type" => "split"} = later),
+    do: {split_edits(earlier, later), shift_split(later, earlier)}
+
+  def transform(%{"type" => "split"} = earlier, %{"type" => "text"} = later),
+    do: {shift_split(earlier, later), split_edits(later, earlier)}
+
+  # Teilen von X an Teilen von X: Das mit der größeren Stelle zielt auf den
+  # neuen Eintrag des anderen, seine Stelle sinkt um dessen Stelle; bei
+  # gleicher Stelle gilt das für das früher eingereihte. Das andere bleibt
+  # unverändert.
+  def transform(
+        %{"type" => "split", "item" => item} = earlier,
+        %{"type" => "split", "item" => item} = later
+      ) do
+    if earlier["position"] >= later["position"],
+      do: {split_behind(earlier, later), later},
+      else: {earlier, split_behind(later, earlier)}
+  end
+
   # Strukturänderungen und Abhaken nennen IDs; ob sie gelten, entscheidet das
-  # Anwenden auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt
-  # deshalb unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der
+  # Anwenden auf dem aktuellen Stand. Jedes übrige Paar bleibt deshalb
+  # unverändert. Haken zwei denselben Eintrag um, gilt so der Wert der
   # später eingereihten.
   def transform(earlier, later), do: {earlier, later}
+
+  # Trennt das Paar am geteilten Eintrag an der Stelle in zwei Paare: Was
+  # davor liegt, bleibt beim Eintrag, was dahinter liegt, zielt auf den neuen.
+  # Trägt die Text-Änderung schon ein Paar für den neuen Eintrag, ist auf dem
+  # gemeinsamen Stand eine der beiden ungültig: Entweder gibt es den Eintrag
+  # dort, oder seine ID ist frei. Die Text-Änderung bleibt dann unverändert,
+  # damit je Ziel höchstens ein Paar steht.
+  defp split_edits(text, %{"item" => item, "position" => position, "new_item" => new_item}) do
+    if Enum.any?(text["edits"], &(&1["target"] == new_item)) do
+      text
+    else
+      edits =
+        Enum.flat_map(text["edits"], fn
+          %{"target" => ^item, "delta" => delta} = edit ->
+            {front, back} = Text.split_delta(delta, position)
+            [%{edit | "delta" => front}, %{"target" => new_item, "delta" => back}]
+
+          edit ->
+            [edit]
+        end)
+
+      %{text | "edits" => edits}
+    end
+  end
+
+  defp shift_split(split, text) do
+    case Enum.find(text["edits"], &(&1["target"] == split["item"])) do
+      nil -> split
+      edit -> %{split | "position" => Text.transform_position(split["position"], edit["delta"])}
+    end
+  end
+
+  # Das Teilen `split` zielt auf den neuen Eintrag von `other`, das an einer
+  # Stelle davor teilt.
+  defp split_behind(split, other) do
+    %{split | "item" => other["new_item"], "position" => split["position"] - other["position"]}
+  end
 
   # Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am
   # selben Ziel um. `fun` bekommt das eigene und das fremde Delta.
