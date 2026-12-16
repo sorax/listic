@@ -119,13 +119,17 @@ export class Sync {
   // fremde gilt dabei als früher eingereiht; jede wartende Änderung wird
   // durch ihre Fassung nach der fremden ersetzt. Gibt die Fassung der
   // fremden zurück, die nach allen wartenden gilt.
+  //
+  // Eine wartende Änderung, die die Anzeige überspringt, hinterlässt den
+  // Stand unverändert; die Änderungen hinter ihr sind ohne sie formuliert.
+  // Die fremde geht deshalb unverändert an ihr vorbei.
   #passThroughQueue(foreign) {
     let current = foreign
 
     for (const entry of this.#queue) {
       const [foreignAfter, entryAfter] = transform(current, entry.change)
       entry.change = entryAfter
-      current = foreignAfter
+      if (entry.applies) current = foreignAfter
     }
 
     return current

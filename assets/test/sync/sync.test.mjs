@@ -121,6 +121,23 @@ describe("fremde Änderungen", () => {
     sync.accepted({revision: 2, id: waiting.id, change: textChange("a", [{retain: 3}, {insert: "X"}]), sender: OWN})
     assert.deepEqual(texts(sync), ["ZabX"])
   })
+
+  test("eine wartende Änderung, die die Anzeige überspringt, verschiebt die fremde nicht", () => {
+    const sync = loaded([{id: "a", text: "ab"}])
+
+    sync.edit("a", [{retain: 1}, {insert: "\n"}])
+    const invalid = sync.nextSubmission()
+    sync.edit("a", [{retain: 2}, {insert: "c"}])
+
+    sync.accepted({revision: 1, id: "other-1", change: textChange("a", [{retain: 2}, {insert: "Z"}]), sender: OTHER})
+
+    assert.deepEqual(texts(sync), ["abZc"])
+
+    sync.rejected({id: invalid.id, reason: "line_break"})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 3}, {insert: "c"}]))
+    assert.deepEqual(texts(sync), ["abZc"])
+  })
 })
 
 describe("Ablehnung", () => {
