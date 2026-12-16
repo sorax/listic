@@ -218,6 +218,9 @@ export const Outline = {
 
     this.elements.clear()
     this.shown.clear()
+    // Mit dem Element endet auch eine laufende zusammengesetzte
+    // Zeicheneingabe; ihr `compositionend` erreicht den Bereich nicht mehr.
+    this.composing = null
 
     const title = this.editable(TITLE, "h1", [
       "text-3xl font-semibold tracking-tight",
