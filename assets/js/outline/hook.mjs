@@ -9,6 +9,16 @@
 // im bearbeitbaren Text; das Namensschild ist reines CSS und lässt sich
 // weder markieren noch kopieren.
 //
+// Enter, ↑ und ↓ liest er und reicht sie an `keys.mjs`, das entscheidet, ob
+// ein Eintrag entsteht oder wohin der Cursor wechselt. In einem umgebrochenen
+// Eintrag wandern ↑ und ↓ erst durch dessen Zeilen; das übernimmt der
+// Browser.
+//
+// Ändert sich die Struktur, lässt er die Elemente bestehender Einträge
+// stehen und fügt nur hinzu, entfernt oder versetzt, was sich geändert hat.
+// So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
+// Zeicheneingabe in den übrigen Einträgen erhalten.
+//
 // Mit der LiveView spricht er über vier Ereignisse: `join` tritt bei und
 // bekommt den vollen Stand als Antwort, `submit` reicht die nächste
 // Änderung ein, `cursor` meldet den eigenen Cursor, und `stream` bringt den
@@ -17,6 +27,7 @@
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
+import {enterAction, neighborTarget} from "./keys.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
@@ -35,9 +46,10 @@ export const Outline = {
         this.submit()
       },
     })
-    // Die Elemente nach Ziel und der Text, der zuletzt übereinstimmend im
-    // Element und in der Anzeige stand.
+    // Die Elemente nach Ziel, die Listenpunkte nach Eintrag und der Text,
+    // der zuletzt übereinstimmend im Element und in der Anzeige stand.
     this.elements = new Map()
+    this.entries = new Map()
     this.shown = new Map()
     this.structure = null
     // Das Ziel, in dem gerade eine zusammengesetzte Zeicheneingabe läuft.
@@ -84,7 +96,21 @@ export const Outline = {
     })
 
     this.el.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing) event.preventDefault()
+      // Tasten, die eine zusammengesetzte Zeicheneingabe abschließen, gehören
+      // ihr; Safari meldet sie mit dem Code 229.
+      if (event.isComposing || event.keyCode === 229) return
+
+      const ready = this.composing === null
+      const plain = !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+
+      // Enter erzeugt nie einen Zeilenumbruch; nur ohne Zusatztaste tut es
+      // etwas.
+      if (event.key === "Enter") {
+        event.preventDefault()
+        if (plain && ready) this.enter()
+      } else if (plain && ready && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        this.arrow(event, event.key === "ArrowUp" ? -1 : 1)
+      }
     })
 
     this.el.addEventListener("input", (event) => {
@@ -123,6 +149,60 @@ export const Outline = {
     // der fremden Cursor.
     this.onResize = () => this.drawCursors()
     window.addEventListener("resize", this.onResize)
+  },
+
+  // Enter: legt einen Eintrag an oder springt, wie `enterAction` es sagt,
+  // und setzt den Cursor dorthin, wo er danach steht.
+  enter() {
+    if (!this.connection.joined) return
+
+    this.readSelection()
+    const action = enterAction(this.sync.view(), this.sync.cursor())
+    if (!action) return
+
+    if (action.create) this.sync.create(action.create)
+    if (action.focus) this.sync.select(action.focus)
+
+    this.render()
+    this.focusCursor()
+    this.submit()
+  },
+
+  // ↑ und ↓: Steht der Cursor in der ersten oder letzten Zeile seines Ziels,
+  // wechselt er in das Ziel darüber oder darunter, an dieselbe waagerechte
+  // Stelle. Sonst und mit einer Auswahl bewegt ihn der Browser, auch durch
+  // die Zeilen eines umgebrochenen Eintrags.
+  arrow(event, direction) {
+    const target = targetOf(event.target)
+    if (!this.connection.joined || target === null) return
+
+    const element = this.elements.get(target)
+    const cursor = readCursor(element, target)
+    if (!cursor || cursor.anchor !== cursor.head || !onEdgeLine(element, cursor.head, direction)) {
+      return
+    }
+
+    const neighbor = neighborTarget(this.sync.view(), target, direction)
+    if (neighbor === null) return
+
+    event.preventDefault()
+    const next = this.elements.get(neighbor)
+    const x = caretRect(element, cursor.head).left
+    const position = positionAtX(next, x, direction) ?? (direction < 0 ? next.textContent.length : 0)
+
+    next.focus()
+    placeCursor(next, {anchor: position, head: position})
+    this.selectionChanged()
+  },
+
+  // Setzt Fokus und Auswahl auf den eigenen Cursor des Sync-Moduls.
+  focusCursor() {
+    const cursor = this.sync.cursor()
+    const element = cursor && this.elements.get(cursor.target)
+    if (!element) return
+
+    if (document.activeElement !== element) element.focus()
+    placeCursor(element, cursor)
   },
 
   selectionChanged() {
@@ -214,7 +294,7 @@ export const Outline = {
     const structure = structureOf(view)
 
     if (structure !== this.structure) {
-      this.build(view)
+      this.reconcile(view)
       this.structure = structure
     }
 
@@ -266,51 +346,81 @@ export const Outline = {
     this.overlay.replaceChildren(...marks)
   },
 
-  // Zeichnet Titel und Baum leer neu, etwa nach einem vollen Stand; die
-  // Texte trägt `render` ein. Der Fokus bleibt im selben Ziel.
-  build(view) {
+  // Bringt Titel und Baum in die Struktur der Anzeige. Elemente bestehender
+  // Einträge bleiben stehen; neue kommen hinzu, nicht mehr sichtbare
+  // verschwinden, und nur wer seinen Platz wechselt, wird versetzt. Die
+  // Texte neuer Elemente trägt `render` ein.
+  reconcile(view) {
     const focused = targetOf(document.activeElement)
 
-    this.elements.clear()
-    this.shown.clear()
-    // Mit dem Element endet auch eine laufende zusammengesetzte
-    // Zeicheneingabe; ihr `compositionend` erreicht den Bereich nicht mehr.
-    this.composing = null
+    if (!this.elements.has(TITLE)) {
+      const title = this.editable(TITLE, "h1", [
+        "text-3xl font-semibold tracking-tight",
+        "empty:before:text-zinc-400 empty:before:content-[attr(data-placeholder)]",
+      ])
+      title.dataset.placeholder = this.el.dataset.titlePlaceholder ?? ""
+      this.root = createList(true)
+      this.el.replaceChildren(title, this.root, this.overlay)
+    }
 
-    const title = this.editable(TITLE, "h1", [
-      "text-3xl font-semibold tracking-tight",
-      "empty:before:text-zinc-400 empty:before:content-[attr(data-placeholder)]",
-    ])
-    title.dataset.placeholder = this.el.dataset.titlePlaceholder ?? ""
+    const visible = new Set([TITLE])
+    this.placeItems(this.root, view.items, visible)
 
-    this.el.replaceChildren(title, this.list(view.items, true), this.overlay)
+    for (const target of [...this.elements.keys()]) {
+      if (visible.has(target)) continue
 
-    // Den Cursor setzt `render`, sobald der Text im Element steht.
-    if (focused !== null) this.elements.get(focused)?.focus()
+      this.elements.delete(target)
+      this.entries.delete(target)
+      this.shown.delete(target)
+      // Mit dem Element endet auch eine laufende zusammengesetzte
+      // Zeicheneingabe; ihr `compositionend` erreicht den Bereich nicht mehr.
+      if (this.composing === target) this.composing = null
+    }
+
+    // Ein versetztes Element verliert den Fokus; den Cursor setzt `render`,
+    // sobald der Text im Element steht.
+    const element = focused === null ? null : this.elements.get(focused)
+    if (element && document.activeElement !== element) element.focus()
   },
 
-  list(items, top) {
-    const list = document.createElement("ul")
-    list.className = top ? "mt-4 space-y-1" : "mt-1 space-y-1 pl-6"
+  // Bringt die Listenpunkte in `list` in die Reihenfolge der sichtbaren
+  // Einträge `items` und trägt deren IDs in `visible` ein.
+  placeItems(list, items, visible) {
+    const wanted = items.filter((item) => !item.deleted).map((item) => this.entry(item, visible))
 
-    for (const item of items) {
-      if (item.deleted) continue
+    wanted.forEach((entry, index) => {
+      if (list.children[index] !== entry) list.insertBefore(entry, list.children[index] ?? null)
+    })
 
-      const entry = document.createElement("li")
+    while (list.children.length > wanted.length) list.lastElementChild.remove()
+  },
+
+  // Der Listenpunkt eines Eintrags samt seinen sichtbaren Unter-Einträgen;
+  // neu, wenn es ihn noch nicht gibt.
+  entry(item, visible) {
+    visible.add(item.id)
+    let entry = this.entries.get(item.id)
+
+    if (!entry) {
+      entry = document.createElement("li")
       entry.className = [
         "relative pl-5",
         "before:absolute before:left-1 before:top-3 before:size-1.5 before:rounded-full before:bg-zinc-400",
       ].join(" ")
       entry.append(this.editable(item.id, "div", ["min-h-6 py-0.5"]))
-
-      if (item.children.some((child) => !child.deleted)) {
-        entry.append(this.list(item.children, false))
-      }
-
-      list.append(entry)
+      this.entries.set(item.id, entry)
     }
 
-    return list
+    let sublist = entry.querySelector(":scope > ul")
+
+    if (item.children.some((child) => !child.deleted)) {
+      if (!sublist) sublist = entry.appendChild(createList(false))
+      this.placeItems(sublist, item.children, visible)
+    } else if (sublist) {
+      sublist.remove()
+    }
+
+    return entry
   },
 
   editable(target, tag, classes) {
@@ -400,6 +510,43 @@ function caretRect(element, position) {
   const top = box.top + parseFloat(style.paddingTop)
   const bottom = box.bottom - parseFloat(style.paddingBottom)
   return {left: box.left + parseFloat(style.paddingLeft), top, height: bottom - top}
+}
+
+function createList(top) {
+  const list = document.createElement("ul")
+  list.className = top ? "mt-4 space-y-1" : "mt-1 space-y-1 pl-6"
+  return list
+}
+
+// Ob eine Stelle in der ersten (`direction` -1) oder letzten (1) Zeile des
+// Elements liegt.
+function onEdgeLine(element, position, direction) {
+  const caret = caretRect(element, position)
+  const edge = caretRect(element, direction < 0 ? 0 : element.textContent.length)
+  return Math.abs(caret.top - edge.top) < caret.height / 2
+}
+
+// Die Stelle in der letzten (`direction` -1) oder ersten (1) Zeile des
+// Elements, die waagerecht `x` am nächsten liegt, oder `null`, wenn der
+// Browser sie nicht nennt.
+function positionAtX(element, x, direction) {
+  const line = caretRect(element, direction < 0 ? element.textContent.length : 0)
+  const box = element.getBoundingClientRect()
+  const left = Math.min(Math.max(x, box.left + 1), box.right - 1)
+  const top = line.top + line.height / 2
+
+  let node = null
+  let offset = 0
+
+  if (document.caretPositionFromPoint) {
+    const position = document.caretPositionFromPoint(left, top)
+    if (position) [node, offset] = [position.offsetNode, position.offset]
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(left, top)
+    if (range) [node, offset] = [range.startContainer, range.startOffset]
+  }
+
+  return node && element.contains(node) ? offsetIn(element, node, offset) : null
 }
 
 function createOverlay() {
