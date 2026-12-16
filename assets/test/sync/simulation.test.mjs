@@ -1,7 +1,8 @@
 // Zufallssimulation: mehrere Sync-Module und ein Server-Modell aus denselben
-// zwei Funktionen, anwenden und nachziehen. Eingaben, Einreichungen,
-// Verarbeitung beim Server und Zustellungen sind zufällig verzahnt; der
-// Zufall hat einen festen Startwert und kommt ohne weiteres Paket aus. Am
+// zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen und Anlegen),
+// Einreichungen, Verarbeitung beim Server und Zustellungen sind zufällig
+// verzahnt; der Zufall hat einen festen Startwert und kommt ohne weiteres
+// Paket aus. Am
 // Ende zeigt jedes Modul denselben Stand wie das Server-Modell, der Nachweis
 // aus ADR 0001.
 //
@@ -15,7 +16,7 @@ import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
 import {applyChange, transform} from "../../js/sync/core.mjs"
-import {TITLE, fromWire, textOf, toWire} from "../../js/sync/state.mjs"
+import {TITLE, fromWire, isDeleted, textOf, toWire} from "../../js/sync/state.mjs"
 import {Sync} from "../../js/sync/sync.mjs"
 
 const PROCESS = "sim"
@@ -26,7 +27,6 @@ const START = {
     {id: "b", text: "", children: [{id: "c", text: "Brot 😀"}]},
   ],
 }
-const TARGETS = [TITLE, "a", "b", "c"]
 const CLIENTS = 3
 const STEPS = 400
 const SEEDS = 20
@@ -97,7 +97,11 @@ class Client {
     this.pending = null
 
     let next = 0
-    this.sync = new Sync({newId: () => `c${index}-${++next}`})
+    let nextItem = 0
+    this.sync = new Sync({
+      newId: () => `c${index}-${++next}`,
+      newItemId: () => `00000000-0000-4000-800${index}-${String(++nextItem).padStart(12, "0")}`,
+    })
     this.sync.load({process: PROCESS, revision: server.revision, state: toWire(server.state)})
   }
 
@@ -105,8 +109,9 @@ class Client {
   // gilt, gemessen an Zeichengrenzen. Selten fügt sie einen Zeilenumbruch
   // ein, den der Server ablehnt.
   type(rand) {
-    const target = rand.pick(TARGETS)
-    const text = textOf(fromWire(this.sync.view()), target)
+    const view = fromWire(this.sync.view())
+    const target = rand.pick([TITLE, ...visibleItems(view)])
+    const text = textOf(view, target)
     const boundaries = codePointBoundaries(text)
 
     const from = rand.pick(boundaries)
@@ -124,6 +129,20 @@ class Client {
 
     const position = from + insert.length
     this.sync.edit(target, delta, {target, anchor: position, head: position})
+  }
+
+  // Ein Anlegen wie aus dem Hook: hinter einem sichtbaren Eintrag auf
+  // derselben Ebene, als erster unter ihm oder als erster auf oberster
+  // Ebene; mal mit dem Cursor im neuen Eintrag, mal ohne.
+  create(rand) {
+    const view = fromWire(this.sync.view())
+    const anchor = rand.pick(visibleItems(view))
+    const focus = rand.next() < 0.5
+    const place = rand.int(3)
+
+    if (place === 0) this.sync.create({parent: view.items.get(anchor).parent, after: anchor, focus})
+    else if (place === 1) this.sync.create({parent: anchor, after: null, focus})
+    else this.sync.create({parent: null, after: null, focus})
   }
 
   send() {
@@ -170,7 +189,12 @@ class Client {
   }
 }
 
+function visibleItems(state) {
+  return [...state.items.keys()].filter((id) => !isDeleted(state, id))
+}
+
 function insertedTexts(change) {
+  if (change.type !== "text") return []
   return change.edits.flatMap(({delta}) => delta.filter((op) => "insert" in op).map((op) => op.insert))
 }
 
@@ -202,11 +226,12 @@ function simulate(seed) {
 
   for (let step = 0; step < STEPS; step++) {
     const client = rand.pick(clients)
-    const action = rand.int(4)
+    const action = rand.int(9)
 
-    if (action === 0) client.type(rand)
-    else if (action === 1) client.send()
-    else if (action === 2) client.arrive()
+    if (action < 2) client.type(rand)
+    else if (action === 2) client.create(rand)
+    else if (action < 5) client.send()
+    else if (action < 7) client.arrive()
     else client.receive()
 
     assertCursorInText(client)
@@ -240,6 +265,10 @@ describe("Zufallssimulation", () => {
       const {server, clients} = simulate(seed)
 
       assert.ok(server.history.length > 0, "der Server hat keine Änderung angenommen")
+      assert.ok(
+        server.history.some((change) => change.type === "create"),
+        "der Server hat kein Anlegen angenommen",
+      )
       for (const client of clients) {
         assert.deepEqual(client.sync.view(), toWire(server.state))
       }

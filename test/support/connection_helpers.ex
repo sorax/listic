@@ -128,6 +128,10 @@ defmodule Listic.ConnectionHelpers do
   def text(target, delta),
     do: %{"type" => "text", "edits" => [%{"target" => target, "delta" => delta}]}
 
+  @doc "Ein Anlegen: neuer Eintrag `item` unter `parent` hinter `predecessor`."
+  def create(item, parent, predecessor),
+    do: %{"type" => "create", "item" => item, "parent" => parent, "after" => predecessor}
+
   @doc "Eine Text-Änderung, die an `at` Text einfügt."
   def insert(target, 0, text), do: text(target, [%{"insert" => text}])
   def insert(target, at, text), do: text(target, [%{"retain" => at}, %{"insert" => text}])

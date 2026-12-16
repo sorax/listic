@@ -87,6 +87,21 @@ export function putText(state, target, text) {
   return {...state, items}
 }
 
+// Fügt einen leeren Eintrag `id` unter `parent` ein (`null` für die oberste
+// Ebene): direkt hinter `after`, ohne Vorgänger (`null`) als ersten. Der
+// Vorgänger muss ein Unter-Eintrag von `parent` sein.
+export function insertItem(state, id, parent, after) {
+  const items = new Map(state.items)
+  items.set(id, {id, text: "", checked: false, deleted: false, parent})
+
+  const siblings = [...(state.children.get(parent) ?? [])]
+  siblings.splice(after === null ? 0 : siblings.indexOf(after) + 1, 0, id)
+
+  const children = new Map(state.children)
+  children.set(parent, siblings)
+  return {...state, items, children}
+}
+
 // Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
 // ihm wurde gelöscht. Der Eintrag muss existieren.
 export function isDeleted(state, id) {

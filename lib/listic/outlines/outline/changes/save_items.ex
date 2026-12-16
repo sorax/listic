@@ -1,10 +1,12 @@
 defmodule Listic.Outlines.Outline.Changes.SaveItems do
   @moduledoc """
-  Schreibt beim Speichern einer Liste in derselben Transaktion die geänderten
-  Einträge aus dem Argument `items`.
+  Schreibt beim Speichern einer Liste in derselben Transaktion erst die neuen
+  Einträge aus dem Argument `new_items`, dann die geänderten aus `items`.
+  Neue Einträge stehen vor den geänderten, weil ein geänderter Eintrag unter
+  einen neuen gerückt sein kann.
 
-  Jeder Eintrag muss in der Datenbank schon zu dieser Liste gehören; fehlt
-  einer, scheitert das ganze Speichern.
+  Jeder geänderte Eintrag muss in der Datenbank schon zu dieser Liste
+  gehören; fehlt einer, scheitert das ganze Speichern.
   """
   use Ash.Resource.Change
 
@@ -16,11 +18,25 @@ defmodule Listic.Outlines.Outline.Changes.SaveItems do
   @impl true
   def change(changeset, _opts, context) do
     Ash.Changeset.after_action(changeset, fn changeset, outline ->
+      new_items = Ash.Changeset.get_argument(changeset, :new_items)
       changes = Ash.Changeset.get_argument(changeset, :items)
 
-      with {:ok, items} <- fetch_items(outline, Enum.map(changes, & &1.id), context),
+      with :ok <- insert_items(outline, new_items, context),
+           {:ok, items} <- fetch_items(outline, Enum.map(changes, & &1.id), context),
            :ok <- update_items(items, changes, context) do
         {:ok, outline}
+      end
+    end)
+  end
+
+  defp insert_items(outline, new_items, context) do
+    Enum.reduce_while(new_items, :ok, fn item, :ok ->
+      Item
+      |> Ash.Changeset.for_create(:insert, Map.put(item, :outline_id, outline.id), scope: context)
+      |> Ash.create()
+      |> case do
+        {:ok, _item} -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
       end
     end)
   end

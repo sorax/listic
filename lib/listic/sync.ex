@@ -9,7 +9,9 @@ defmodule Listic.Sync do
   ## Datenform der Änderungen
 
   Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Bisher gibt es
-  die Art „Text ändern“:
+  zwei Arten.
+
+  „Text ändern“:
 
       {"type": "text",
        "edits": [{"target": "a", "delta": [{"retain": 5}, {"insert": "!"}]}]}
@@ -18,6 +20,15 @@ defmodule Listic.Sync do
   Eintrags) und Delta, je Ziel höchstens eines. Ein Delta hat das Format von
   `delta` und `quill-delta`, ohne Attribute; Positionen zählen in
   UTF-16-Einheiten.
+
+  „Anlegen“:
+
+      {"type": "create", "item": "<neue ID>", "parent": "a", "after": "b"}
+
+  legt einen leeren Eintrag direkt hinter den Vorgänger `after` unter das
+  Elternteil `parent`; ohne Vorgänger (`null`) als ersten unter dem
+  Elternteil, ohne Elternteil (`null`) auf oberster Ebene. Die neue ID ist
+  eine UUID in Kleinbuchstaben, die der Absender erzeugt.
 
   Kennung, Prozess-Kennung und Revision gehören nicht zur Änderung selbst,
   sondern zu ihrem Einreichen beim Listen-Prozess.
@@ -40,6 +51,8 @@ defmodule Listic.Sync do
   - `:line_break`: Ein Text enthielte danach einen Zeilenumbruch.
   - `:nul_character`: Ein Text enthielte danach ein NUL-Zeichen, das Postgres
     nicht speichern kann.
+  - `:id_taken`: Die neue ID ist schon vergeben, auch an einen gelöschten Eintrag.
+  - `:not_a_child`: Der Vorgänger ist kein Unter-Eintrag des genannten Elternteils.
   """
   @type reason ::
           :malformed
@@ -49,6 +62,8 @@ defmodule Listic.Sync do
           | :split_surrogate
           | :line_break
           | :nul_character
+          | :id_taken
+          | :not_a_child
 
   @doc """
   Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
@@ -61,7 +76,20 @@ defmodule Listic.Sync do
       edits |> Enum.map(& &1["target"]) |> Enum.uniq() |> length() == length(edits)
   end
 
+  def well_formed?(
+        %{"type" => "create", "item" => item, "parent" => parent, "after" => predecessor} = change
+      )
+      when map_size(change) == 4 and is_binary(item) and (is_binary(parent) or is_nil(parent)) and
+             (is_binary(predecessor) or is_nil(predecessor)),
+      do: uuid?(item)
+
   def well_formed?(_change), do: false
+
+  # Eine UUID in Kleinbuchstaben, wie sie `crypto.randomUUID()` im Browser
+  # und die Datenbank liefern. Großbuchstaben kämen beim Laden klein zurück
+  # und passten nicht mehr zum Stand im Speicher.
+  defp uuid?(id),
+    do: id =~ ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
 
   defp well_formed_edit?(%{"target" => target, "delta" => delta} = edit)
        when map_size(edit) == 2 and is_binary(target),
@@ -78,9 +106,33 @@ defmodule Listic.Sync do
   """
   @spec apply_change(State.t(), term()) :: {:ok, State.t()} | {:error, reason()}
   def apply_change(%State{} = state, change) do
-    if well_formed?(change),
-      do: apply_text(state, change["edits"]),
-      else: {:error, :malformed}
+    cond do
+      not well_formed?(change) -> {:error, :malformed}
+      change["type"] == "text" -> apply_text(state, change["edits"])
+      change["type"] == "create" -> apply_create(state, change)
+    end
+  end
+
+  # Anlegen lässt alle Cursor unverändert.
+  defp apply_create(state, %{"item" => item, "parent" => parent, "after" => predecessor}) do
+    with :ok <- check_new_id(state, item),
+         :ok <- check_optional_item(state, parent),
+         :ok <- check_optional_item(state, predecessor),
+         :ok <- check_child(state, parent, predecessor) do
+      {:ok, State.insert_item(state, item, parent, predecessor)}
+    end
+  end
+
+  defp check_new_id(state, id),
+    do: if(Map.has_key?(state.items, id), do: {:error, :id_taken}, else: :ok)
+
+  defp check_optional_item(_state, nil), do: :ok
+  defp check_optional_item(state, id), do: check_target(state, id)
+
+  defp check_child(_state, _parent, nil), do: :ok
+
+  defp check_child(state, parent, predecessor) do
+    if state.items[predecessor].parent == parent, do: :ok, else: {:error, :not_a_child}
   end
 
   defp apply_text(state, edits) do
@@ -130,6 +182,8 @@ defmodule Listic.Sync do
   @spec transform_cursor(State.cursor() | nil, change()) :: State.cursor() | nil
   def transform_cursor(nil, _change), do: nil
 
+  def transform_cursor(cursor, %{"type" => "create"}), do: cursor
+
   def transform_cursor(cursor, %{"type" => "text", "edits" => edits}) do
     Enum.reduce(edits, cursor, fn edit, cursor ->
       transform_cursor_at(cursor, State.target_from_wire(edit["target"]), edit["delta"])
@@ -164,6 +218,11 @@ defmodule Listic.Sync do
     {transform_edits(earlier, later_deltas, &elem(Text.transform(&1, &2), 0)),
      transform_edits(later, earlier_deltas, &elem(Text.transform(&2, &1), 1))}
   end
+
+  # Strukturänderungen nennen IDs; ob sie gelten, entscheidet das Anwenden
+  # auf dem aktuellen Stand. Jedes Paar außer Text an Text bleibt deshalb
+  # unverändert.
+  def transform(earlier, later), do: {earlier, later}
 
   # Rechnet jedes Paar von `change` an dem Delta der anderen Änderung am
   # selben Ziel um. `fun` bekommt das eigene und das fremde Delta.

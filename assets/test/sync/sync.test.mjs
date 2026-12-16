@@ -16,8 +16,18 @@ function sequentialIds() {
   return () => `own-${++next}`
 }
 
+// Neue Eintrags-IDs als UUIDs in Kleinbuchstaben: …0001, …0002 und so fort.
+function sequentialItemIds() {
+  let next = 0
+  return () => uuid(++next)
+}
+
+function uuid(number) {
+  return `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`
+}
+
 function loaded(items, {title = "", revision = 0} = {}) {
-  const sync = new Sync({newId: sequentialIds()})
+  const sync = new Sync({newId: sequentialIds(), newItemId: sequentialItemIds()})
   sync.load({process: PROCESS, revision, state: {title, items}})
   return sync
 }
@@ -146,6 +156,96 @@ describe("fremde Änderungen", () => {
 
     assert.deepEqual(sync.nextSubmission().change, textChange("a", [{retain: 3}, {insert: "c"}]))
     assert.deepEqual(texts(sync), ["abZc"])
+  })
+})
+
+function createChange(item, parent, after) {
+  return {type: "create", item, parent, after}
+}
+
+function ids(items) {
+  return items.map((item) => (item.children.length > 0 ? [item.id, ids(item.children)] : item.id))
+}
+
+describe("Anlegen", () => {
+  test("ein eigenes Anlegen erscheint sofort und geht mit der neuen ID hinaus; mit `focus` steht der Cursor im neuen Eintrag", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}], {revision: 4})
+    sync.select({target: "a", anchor: 5, head: 5})
+
+    const item = sync.create({parent: null, after: "a", focus: true})
+
+    assert.equal(item, uuid(1))
+    assert.deepEqual(ids(sync.view().items), ["a", uuid(1), "b"])
+    assert.deepEqual(sync.cursor(), {target: uuid(1), anchor: 0, head: 0})
+    assert.deepEqual(sync.nextSubmission(), {
+      id: "own-1",
+      process: PROCESS,
+      revision: 4,
+      change: createChange(uuid(1), null, "a"),
+    })
+  })
+
+  test("ohne `focus` bleibt der eigene Cursor, wo er ist", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select({target: "a", anchor: 0, head: 0})
+
+    sync.create({parent: null, after: null})
+
+    assert.deepEqual(ids(sync.view().items), [uuid(1), "a"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 0, head: 0})
+  })
+
+  test("Tippen im neuen Eintrag, solange das Anlegen wartet, geht als eigene Änderung danach hinaus", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+
+    const item = sync.create({parent: "a", after: null, focus: true})
+    sync.edit(item, [{insert: "fettarm"}], {target: item, anchor: 7, head: 7})
+
+    assert.deepEqual(sync.view().items[0].children.map((child) => child.text), ["fettarm"])
+
+    const first = sync.nextSubmission()
+    assert.deepEqual(first.change, createChange(item, "a", null))
+    sync.accepted({revision: 1, id: first.id, change: first.change, sender: OWN})
+
+    assert.deepEqual(sync.nextSubmission().change, textChange(item, [{insert: "fettarm"}]))
+  })
+
+  test("legt ein anderer gleichzeitig hinter demselben Vorgänger an, zeigt die Anzeige danach die Reihenfolge des Servers", () => {
+    const sync = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
+    const own = sync.create({parent: null, after: "a"})
+    const submission = sync.nextSubmission()
+    const foreign = uuid(99)
+
+    sync.accepted({revision: 1, id: "other-1", change: createChange(foreign, null, "a"), sender: OTHER})
+
+    // Die eigene wartende Änderung gilt auf dem neuen Stand und steht
+    // deshalb direkt hinter dem Vorgänger, wie gleich beim Server.
+    assert.deepEqual(ids(sync.view().items), ["a", own, foreign, "b"])
+    assert.deepEqual(submission.change, createChange(own, null, "a"))
+
+    sync.accepted({revision: 2, id: submission.id, change: submission.change, sender: OWN})
+    assert.deepEqual(ids(sync.view().items), ["a", own, foreign, "b"])
+  })
+
+  test("ein abgelehntes Anlegen verschwindet aus der Anzeige", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.create({parent: null, after: "a"})
+    const submission = sync.nextSubmission()
+
+    sync.rejected({id: submission.id, reason: "id_taken"})
+
+    assert.deepEqual(ids(sync.view().items), ["a"])
+    assert.equal(sync.nextSubmission(), null)
+  })
+
+  test("ein fremdes Anlegen lässt den eigenen Cursor stehen", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select({target: "a", anchor: 3, head: 5})
+
+    sync.accepted({revision: 1, id: "other-1", change: createChange(uuid(7), null, null), sender: OTHER})
+
+    assert.deepEqual(ids(sync.view().items), [uuid(7), "a"])
+    assert.deepEqual(sync.cursor(), {target: "a", anchor: 3, head: 5})
   })
 })
 

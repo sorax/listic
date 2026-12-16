@@ -18,6 +18,7 @@ import {composeDeltas} from "./text.mjs"
 
 export class Sync {
   #newId
+  #newItemId
   #process = null
   #revision = 0
   #confirmed = null
@@ -31,9 +32,14 @@ export class Sync {
   // Die Bearbeiter der anderen Verbindungen nach Verbindungs-ID.
   #editors = new Map()
 
-  // `newId` erzeugt die Kennung jeder neuen eigenen Änderung.
-  constructor({newId = () => globalThis.crypto.randomUUID()} = {}) {
+  // `newId` erzeugt die Kennung jeder neuen eigenen Änderung, `newItemId`
+  // die ID jedes neu angelegten Eintrags, eine UUID in Kleinbuchstaben.
+  constructor({
+    newId = () => globalThis.crypto.randomUUID(),
+    newItemId = () => globalThis.crypto.randomUUID(),
+  } = {}) {
     this.#newId = newId
+    this.#newItemId = newItemId
   }
 
   // Übernimmt einen vollen Stand in JSON-Form samt Prozess und Revision,
@@ -88,6 +94,28 @@ export class Sync {
     }
 
     this.#refresh()
+  }
+
+  // Legt einen leeren Eintrag unter `parent` an (`null` für die oberste
+  // Ebene), direkt hinter dem Vorgänger `after`, ohne Vorgänger als ersten;
+  // beides gemessen am angezeigten Stand. Mit `focus` steht der eigene
+  // Cursor danach am Anfang des neuen Eintrags, sonst bleibt er, wo er ist.
+  // Gibt die ID des neuen Eintrags zurück. Wie bei `edit` entscheidet allein
+  // der Server, ob das Anlegen gilt.
+  create({parent, after, focus = false}) {
+    const item = this.#newItemId()
+    const change = {type: "create", item, parent, after}
+    if (!wellFormed(change)) throw new TypeError("Anlegen ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+
+    if (focus) {
+      this.#cursor = {target: item, anchor: 0, head: 0}
+      this.#cursorUnreported = true
+    }
+
+    this.#refresh()
+    return item
   }
 
   // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie

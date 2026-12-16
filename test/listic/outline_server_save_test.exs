@@ -200,6 +200,62 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "neue Einträge" do
+    test "stehen nach Beenden und Neustart am selben Platz, auch verschachtelt und vor gelöschten Geschwistern" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      gone = seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
+      last = seed_item(outline, %{text: "Ende", position: 2})
+      alice = connect(outline.id, @alice)
+
+      [top, nested, under_first, behind_nested] = for _ <- 1..4, do: Ecto.UUID.generate()
+
+      changes = [
+        create(top, nil, first.id),
+        create(nested, top, nil),
+        create(under_first, first.id, nil),
+        insert(under_first, 0, "Unter-Eintrag"),
+        create(behind_nested, top, nested)
+      ]
+
+      for {change, revision} <- Enum.with_index(changes) do
+        submit(alice, "k#{revision}", revision, change)
+        assert {:accepted, %{revision: _revision}} = next_event(alice)
+      end
+
+      before = restart(outline, alice)
+
+      assert %{
+               "items" => [
+                 %{
+                   "id" => first_id,
+                   "children" => [%{"id" => ^under_first, "text" => "Unter-Eintrag"}]
+                 },
+                 %{
+                   "id" => ^top,
+                   "text" => "",
+                   "children" => [%{"id" => ^nested}, %{"id" => ^behind_nested}]
+                 },
+                 %{"id" => gone_id, "deleted" => true},
+                 %{"id" => last_id}
+               ]
+             } = before
+
+      assert {first_id, gone_id, last_id} == {first.id, gone.id, last.id}
+
+      # Ein zweites Anlegen nach dem Schreiben verschiebt schon geschriebene
+      # Geschwister erneut.
+      bob = connect(outline.id, @bob)
+      front = Ecto.UUID.generate()
+      submit(bob, "k-front", 0, create(front, nil, nil))
+      assert {:accepted, %{revision: 1}} = next_event(bob)
+
+      assert %{"items" => [%{"id" => ^front}, %{"id" => ^first_id}, %{"id" => ^top} | _rest]} =
+               restart(outline, bob)
+    end
+  end
+
   describe "wenn das Schreiben fehlschlägt" do
     # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
     # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.
@@ -398,6 +454,25 @@ defmodule Listic.OutlineServerSaveTest do
       revision
     end
   end
+
+  # Beendet den Listen-Prozess geordnet und tritt danach neu bei. Prüft, dass
+  # der neue Prozess denselben Stand geladen hat, und gibt ihn in JSON-Form
+  # zurück.
+  defp restart(outline, connection) do
+    before = connect(outline.id, @bob).joined
+    :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, connection.joined.server)
+    after_restart = connect(outline.id, @bob).joined
+
+    assert after_restart.process != before.process
+
+    assert State.to_wire(%{after_restart.state | cursors: %{}}) ==
+             State.to_wire(%{before.state | cursors: %{}})
+
+    State.to_wire(after_restart.state)
+  end
+
+  defp seed_item(outline, attrs),
+    do: Ash.Seed.seed!(Item, Map.put(attrs, :outline_id, outline.id))
 
   defp load_items(outline), do: Outlines.get_outline!(outline.id, load: [:items]).items
 

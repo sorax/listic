@@ -171,6 +171,28 @@ defmodule Listic.Sync.State do
   end
 
   @doc """
+  Fügt einen leeren Eintrag `id` unter `parent` ein (`nil` für die oberste
+  Ebene): direkt hinter `predecessor`, ohne Vorgänger (`nil`) als ersten.
+  Der Vorgänger muss ein Unter-Eintrag von `parent` sein.
+  """
+  @spec insert_item(t(), item_id(), item_id() | nil, item_id() | nil) :: t()
+  def insert_item(state, id, parent, predecessor) do
+    item = %{id: id, text: "", checked: false, parent: parent, deleted: false}
+    siblings = Map.get(state.children, parent, [])
+
+    index =
+      if predecessor == nil,
+        do: 0,
+        else: Enum.find_index(siblings, &(&1 == predecessor)) + 1
+
+    %{
+      state
+      | items: Map.put(state.items, id, item),
+        children: Map.put(state.children, parent, List.insert_at(siblings, index, id))
+    }
+  end
+
+  @doc """
   Ob ein Eintrag als gelöscht gilt: Er selbst oder einer der Einträge über
   ihm wurde gelöscht. Der Eintrag muss existieren.
   """

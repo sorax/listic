@@ -18,7 +18,9 @@ defmodule Listic.OutlineServer do
     eine angenommene Änderung in ihrer endgültigen Fassung, an alle
     Verbindungen, auch an den Absender.
   - `{:rejected, %{id: kennung, reason: reason}}`: die Ablehnung einer
-    eigenen Änderung, nur an den Absender (Gründe in `Listic.Sync`).
+    eigenen Änderung, nur an den Absender (Gründe in `Listic.Sync`;
+    `:id_unverified`, wenn sich beim Anlegen nicht prüfen ließ, ob die neue ID
+    frei ist).
   - `:stale`: Prozess-Kennung oder Verlauf passen nicht zu einer eingereichten
     Änderung oder Cursor-Meldung, nur an den Absender.
   - `{:cursor, %{connection: id, cursor: cursor, revision: r}}`: der Cursor
@@ -29,6 +31,17 @@ defmodule Listic.OutlineServer do
 
   Angenommene Änderungen bleiben mindestens 60 Sekunden im Verlauf, damit
   später eintreffende Änderungen an ihnen nachgezogen werden können.
+
+  ## Neue IDs
+
+  Die ID eines Eintrags ist über alle Listen eindeutig, weil sie in der
+  Datenbank der Primärschlüssel ist. Ein Anlegen nimmt der Listen-Prozess
+  deshalb nur an, wenn die neue ID weder in seinem Stand noch in der
+  Datenbank vergeben ist und kein anderer Listen-Prozess sie schon
+  angenommen hat; sonst lehnt er es mit `:id_taken` ab. Dafür trägt er jede
+  ID, die er annimmt, bis zu seinem Ende in `Listic.ItemIdRegistry` ein. So
+  kann ein Anlegen das Schreiben seiner Liste nicht dauerhaft scheitern
+  lassen.
 
   ## Speichern
 
@@ -70,6 +83,7 @@ defmodule Listic.OutlineServer do
   alias Listic.Sync.State
 
   @registry Listic.OutlineRegistry
+  @item_ids Listic.ItemIdRegistry
   @supervisor Listic.OutlineSupervisor
   @join_attempts 3
 
@@ -390,7 +404,8 @@ defmodule Listic.OutlineServer do
     with {:ok, revision, change} <- check_submission(server, submission),
          {:ok, later} <- history_since(server, revision),
          change = Enum.reduce(later, change, &elem(Sync.transform(&1.change, &2), 1)),
-         {:ok, state} <- Sync.apply_change(server.state, change) do
+         {:ok, state} <- Sync.apply_change(server.state, change),
+         :ok <- claim_new_id(server, change) do
       accept(server, connection, id, change, state)
     else
       :stale ->
@@ -401,6 +416,38 @@ defmodule Listic.OutlineServer do
         notify(server, connection, {:rejected, %{id: id, reason: reason}})
         server
     end
+  end
+
+  # Der Stand kennt nur die IDs dieser Liste. Die Registry hält die IDs, die
+  # laufende Listen-Prozesse angenommen, aber vielleicht noch nicht
+  # geschrieben haben; die Datenbank die geschriebenen. Ein Listen-Prozess
+  # schreibt, bevor er endet, also fehlt eine ID nie in beiden zugleich.
+  defp claim_new_id(server, %{"type" => "create", "item" => id}) do
+    case Registry.register(@item_ids, id, nil) do
+      {:ok, _owner} -> check_id_unwritten(server, id)
+      {:error, {:already_registered, _owner}} -> {:error, :id_taken}
+    end
+  end
+
+  defp claim_new_id(_server, _change), do: :ok
+
+  defp check_id_unwritten(server, id) do
+    if OutlineStore.item_id_taken?(id) do
+      Registry.unregister(@item_ids, id)
+      {:error, :id_taken}
+    else
+      :ok
+    end
+  rescue
+    exception ->
+      Registry.unregister(@item_ids, id)
+
+      Logger.warning(
+        "Prüfen der neuen ID #{id} in Liste #{server.outline_id} fehlgeschlagen: " <>
+          Exception.message(exception)
+      )
+
+      {:error, :id_unverified}
   end
 
   defp report_cursor(server, connection, report) do

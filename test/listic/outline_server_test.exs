@@ -218,6 +218,36 @@ defmodule Listic.OutlineServerTest do
       assert replayed == connect(outline.id, @alice).joined.state
     end
 
+    test "legen zwei Verbindungen auf derselben Revision hinter demselben Vorgänger an, stehen beide Einträge überall in derselben Reihenfolge" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      from_alice = Ecto.UUID.generate()
+      from_bob = Ecto.UUID.generate()
+      submit(alice, "a1", 0, create(from_alice, nil, item.id))
+      submit(bob, "b1", 0, create(from_bob, nil, item.id))
+
+      [via_alice, via_bob] =
+        for connection <- [alice, bob] do
+          Enum.reduce(1..2, connection.joined.state, fn revision, state ->
+            assert {:accepted, %{revision: ^revision, change: change}} = next_event(connection)
+            assert {:ok, state} = Sync.apply_change(state, change)
+            state
+          end)
+        end
+
+      assert via_alice == via_bob
+      assert via_alice == connect(outline.id, @carol).joined.state
+
+      # Die später eingereihte steht direkt hinter dem Vorgänger.
+      [first, second] = Enum.drop(via_alice.children[nil], 1)
+      assert Enum.sort([first, second]) == Enum.sort([from_alice, from_bob])
+      assert hd(via_alice.children[nil]) == item.id
+    end
+
     test "eine ungültige Änderung wird nur dem Absender abgelehnt, die Revision bleibt" do
       outline = Outlines.create_outline!()
       alice = connect(outline.id, @alice)
@@ -238,6 +268,35 @@ defmodule Listic.OutlineServerTest do
 
       # Bob hat von den Ablehnungen nichts erfahren, und die Revision ist 1.
       assert next_event(bob) == accepted(1, "k3", change, alice, @alice)
+    end
+
+    test "ein Anlegen mit der ID eines Eintrags einer anderen Liste wird abgelehnt, und die Liste bleibt speicherbar" do
+      other = Outlines.create_outline!()
+      [taken] = Outlines.get_outline!(other.id, load: [:items]).items
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+
+      submit(alice, "k1", 0, create(taken.id, nil, nil))
+      assert next_event(alice) == {:rejected, %{id: "k1", reason: :id_taken}}
+
+      change = create(Ecto.UUID.generate(), nil, nil)
+      submit(alice, "k2", 0, change)
+      assert next_event(alice) == accepted(1, "k2", change, alice, @alice)
+    end
+
+    test "ein Anlegen mit einer ID, die eine andere Liste eben angelegt und noch nicht geschrieben hat, wird abgelehnt" do
+      first = Outlines.create_outline!()
+      second = Outlines.create_outline!()
+      alice = connect(first.id, @alice)
+      bob = connect(second.id, @bob)
+
+      id = Ecto.UUID.generate()
+      change = create(id, nil, nil)
+      submit(alice, "a1", 0, change)
+      assert next_event(alice) == accepted(1, "a1", change, alice, @alice)
+
+      submit(bob, "b1", 0, change)
+      assert next_event(bob) == {:rejected, %{id: "b1", reason: :id_taken}}
     end
 
     test "eine fehlerhaft aufgebaute Änderung wird abgelehnt und bringt den Prozess nicht zum Absturz" do
