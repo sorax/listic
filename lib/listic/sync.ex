@@ -114,21 +114,37 @@ defmodule Listic.Sync do
 
   defp transform_cursors(state, target, delta) do
     cursors =
-      Map.new(state.cursors, fn
-        {connection, %{target: ^target} = cursor} ->
-          {connection,
-           %{
-             cursor
-             | anchor: Text.transform_position(cursor.anchor, delta),
-               head: Text.transform_position(cursor.head, delta)
-           }}
-
-        other ->
-          other
+      Map.new(state.cursors, fn {connection, cursor} ->
+        {connection, transform_cursor_at(cursor, target, delta)}
       end)
 
     %{state | cursors: cursors}
   end
+
+  @doc """
+  Rechnet einen Cursor an einer richtig aufgebauten Änderung um, nach
+  denselben Regeln wie `apply_change/2`. Fügt die Änderung genau an einer
+  Position Text ein, steht sie danach hinter dem eingefügten Text. Ein
+  Cursor ohne Paar an seinem Ziel bleibt, wie er ist; `nil` bleibt `nil`.
+  """
+  @spec transform_cursor(State.cursor() | nil, change()) :: State.cursor() | nil
+  def transform_cursor(nil, _change), do: nil
+
+  def transform_cursor(cursor, %{"type" => "text", "edits" => edits}) do
+    Enum.reduce(edits, cursor, fn edit, cursor ->
+      transform_cursor_at(cursor, State.target_from_wire(edit["target"]), edit["delta"])
+    end)
+  end
+
+  defp transform_cursor_at(%{target: target} = cursor, target, delta) do
+    %{
+      cursor
+      | anchor: Text.transform_position(cursor.anchor, delta),
+        head: Text.transform_position(cursor.head, delta)
+    }
+  end
+
+  defp transform_cursor_at(cursor, _target, _delta), do: cursor
 
   @doc """
   Zieht zwei Änderungen, die auf demselben Stand formuliert sind, aneinander

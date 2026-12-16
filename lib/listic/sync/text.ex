@@ -79,6 +79,20 @@ defmodule Listic.Sync.Text do
   defp low_surrogate?(_units), do: false
 
   @doc """
+  Ob eine Position im Text liegt und kein Zeichen aus zwei UTF-16-Einheiten
+  durchschneidet.
+  """
+  @spec boundary?(String.t(), non_neg_integer()) :: boolean()
+  def boundary?(text, position) do
+    size = position * 2
+
+    case utf16(text) do
+      <<_before::binary-size(^size), rest::binary>> -> not low_surrogate?(rest)
+      _too_short -> false
+    end
+  end
+
+  @doc """
   Rechnet eine Position an einem Delta um. Fügt das Delta genau an der
   Position Text ein, steht sie danach hinter dem eingefügten Text.
   """
