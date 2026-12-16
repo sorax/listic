@@ -1,5 +1,5 @@
-// Die Verbindung des Hooks zur LiveView, ohne DOM: Beitreten, Einreichen
-// und der Strom des Listen-Prozesses. Sie reicht beides an das Sync-Modul
+// Die Verbindung des Hooks zur LiveView, ohne DOM: Beitreten, Einreichen,
+// Cursor melden und der Strom des Listen-Prozesses. Sie reicht beides an das Sync-Modul
 // und hält dessen Vertrag ein, nach einer Abweichung neu beizutreten.
 //
 // Die LiveView verarbeitet ihr Postfach der Reihe nach. Was vor der Antwort
@@ -86,17 +86,32 @@ export class Connection {
         this.#sync.rejected(event)
         return true
 
+      case "cursor":
+        this.#sync.cursorMoved(event)
+        return true
+
+      case "joined":
+        this.#sync.joined(event)
+        return true
+
+      case "left":
+        this.#sync.left(event)
+        return true
+
       default:
         return false
     }
   }
 
   // Schickt die nächste Einreichung des Sync-Moduls ab, sobald ein Stand
-  // geladen ist.
+  // geladen ist, und sonst eine fällige Meldung des eigenen Cursors.
   submit() {
     if (!this.#joined) return
 
     const submission = this.#sync.nextSubmission()
-    if (submission) this.#push("submit", submission)
+    if (submission) return this.#push("submit", submission)
+
+    const report = this.#sync.nextCursorReport()
+    if (report) this.#push("cursor", report)
   }
 }

@@ -30,6 +30,7 @@ function setup() {
 
   const joins = () => pushed.filter((push) => push.event === "join")
   const submits = () => pushed.filter((push) => push.event === "submit").map((push) => push.payload)
+  const cursors = () => pushed.filter((push) => push.event === "cursor").map((push) => push.payload)
 
   return {
     sync,
@@ -37,6 +38,7 @@ function setup() {
     errors,
     joins,
     submits,
+    cursors,
     loads: () => loads,
     // Beantwortet das `index`-te Beitreten mit dem Stand `text` des Eintrags
     // `a` und der Revision `revision`.
@@ -45,6 +47,10 @@ function setup() {
         connection: "c-own",
         process: PROCESS,
         revision,
+        connections: [
+          {id: "c-own", editor: {id: "e-own", name: "Ich", color: "#000"}, cursor: null},
+          {id: OTHER.connection, editor: OTHER.editor, cursor: null},
+        ],
         state: {title: "", items: [item(text)]},
       }),
   }
@@ -198,5 +204,51 @@ describe("Strom", () => {
 
     assert.equal(text(page.sync), "wzyx")
     assert.equal(page.joins().length, 2)
+  })
+})
+
+describe("Cursor", () => {
+  test("meldet den eigenen Cursor, aber nicht, solange eine Änderung wartet", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.sync.select({target: "a", anchor: 0, head: 0})
+    page.connection.submit()
+    assert.deepEqual(page.cursors(), [{process: PROCESS, revision: 3, cursor: {target: "a", anchor: 0, head: 0}}])
+
+    page.sync.edit("a", [{retain: 5}, {insert: "!"}], {target: "a", anchor: 6, head: 6})
+    page.connection.submit()
+    assert.equal(page.cursors().length, 1)
+
+    page.connection.receive({...accepted(4, [{retain: 5}, {insert: "!"}], "own-1"), sender: {}})
+    page.connection.submit()
+
+    assert.deepEqual(page.cursors().at(-1), {
+      process: PROCESS,
+      revision: 4,
+      cursor: {target: "a", anchor: 6, head: 6},
+    })
+    assert.equal(page.cursors().length, 2)
+  })
+
+  test("reicht fremde Cursor, Kommen und Gehen an das Sync-Modul", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    const carol = {id: "e-carol", name: "Carol", color: "#16a34a"}
+
+    const cursor = {target: "a", anchor: 1, head: 1}
+    assert.equal(
+      page.connection.receive({type: "cursor", connection: OTHER.connection, cursor, revision: 3}),
+      true,
+    )
+    assert.equal(
+      page.connection.receive({type: "joined", connection: {id: "c-carol", editor: carol, cursor: null}}),
+      true,
+    )
+    page.connection.receive({type: "cursor", connection: "c-carol", cursor, revision: 3})
+    assert.equal(page.connection.receive({type: "left", id: OTHER.connection}), true)
+
+    assert.deepEqual(page.sync.others(), [{connection: "c-carol", editor: carol, cursor}])
   })
 })
