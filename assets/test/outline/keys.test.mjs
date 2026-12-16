@@ -7,7 +7,14 @@
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
-import {checkAction, deleteAction, enterAction, moveAction, neighborTarget} from "../../js/outline/keys.mjs"
+import {
+  checkAction,
+  deleteAction,
+  enterAction,
+  mergeAction,
+  moveAction,
+  neighborTarget,
+} from "../../js/outline/keys.mjs"
 
 function item(id, text, children = [], deleted = false) {
   return {id, text, checked: false, deleted, children}
@@ -291,5 +298,51 @@ describe("deleteAction", () => {
       assert.equal(deleteAction(tree, at("title", 0), kind), null)
       assert.equal(deleteAction(tree, null, kind), null)
     }
+  })
+})
+
+describe("mergeAction", () => {
+  test("Backspace am Anfang eines Eintrags mit Text verschmilzt ihn mit dem Eintrag darüber; die Stelle ist dessen Textlänge", () => {
+    assert.deepEqual(mergeAction(flat, at("b", 0)), {item: "b", target: "a", position: 5})
+  })
+
+  test("der Eintrag darüber ist der letzte sichtbare im Zweig des Vorgängers, ohne Vorgänger das Elternteil", () => {
+    const tree = view([
+      item("a", "oben", [item("b", "mitte", [item("x", "weg", [], true)]), item("y", "weg", [], true)]),
+      item("c", "unten"),
+    ])
+
+    assert.deepEqual(mergeAction(tree, at("c", 0)), {item: "c", target: "b", position: 5})
+    assert.deepEqual(mergeAction(tree, at("b", 0)), {item: "b", target: "a", position: 4})
+  })
+
+  test("zählt die Stelle in UTF-16-Einheiten", () => {
+    const emoji = view([item("a", "Brot 😀"), item("b", "Käse")])
+
+    assert.deepEqual(mergeAction(emoji, at("b", 0)), {item: "b", target: "a", position: 7})
+  })
+
+  test("ein Eintrag mit sichtbaren Unter-Einträgen verschmilzt nicht, einer mit nur gelöschten schon", () => {
+    const withChildren = view([item("a", "oben"), item("b", "mitte", [item("c", "unten")])])
+    const withDeleted = view([item("a", "oben"), item("b", "mitte", [item("c", "weg", [], true)])])
+
+    assert.equal(mergeAction(withChildren, at("b", 0)), null)
+    assert.deepEqual(mergeAction(withDeleted, at("b", 0)), {item: "b", target: "a", position: 4})
+  })
+
+  test("am Anfang des ersten Eintrags geschieht nichts, auch hinter gelöschten", () => {
+    const first = view([item("x", "weg", [], true), item("a", "Milch"), item("b", "Brot")])
+
+    assert.equal(mergeAction(first, at("a", 0)), null)
+  })
+
+  test("ein leerer Eintrag, eine andere Cursorstelle, eine Auswahl, der Titel und kein Cursor verschmelzen nicht", () => {
+    const empty = view([item("a", "Milch"), item("b", "")])
+
+    assert.equal(mergeAction(empty, at("b", 0)), null)
+    assert.equal(mergeAction(flat, at("b", 2)), null)
+    assert.equal(mergeAction(flat, {target: "b", anchor: 0, head: 2}), null)
+    assert.equal(mergeAction(flat, at("title", 0)), null)
+    assert.equal(mergeAction(flat, null), null)
   })
 })
