@@ -94,8 +94,16 @@ class Server {
     this.state = result.state
     this.history.push(rebased)
 
-    const message = {type: "accepted", revision: this.revision, id, change: rebased, sender: connection}
+    const message = {type: "accepted", revision: this.revision, id, change: rebased, sender: sender(connection)}
     for (const stream of this.streams) stream.push(message)
+  }
+}
+
+// Der Absender, wie ihn der Strom nennt: Verbindung und Bearbeiter.
+function sender(connection) {
+  return {
+    connection: `c${connection}`,
+    editor: {id: `e${connection}`, name: `Bearbeiter ${connection}`, color: "#000"},
   }
 }
 
@@ -228,7 +236,7 @@ class Client {
       return
     }
 
-    if (message.sender !== this.connection) {
+    if (message.sender.connection !== sender(this.connection).connection) {
       this.sync.accepted(message)
       return
     }

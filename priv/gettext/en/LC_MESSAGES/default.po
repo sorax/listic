@@ -48,7 +48,7 @@ msgstr ""
 msgid "Something went wrong!"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:217
+#: lib/listic_web/live/outline_live/show.ex:291
 #: lib/listic_web/live/outline_live/title.ex:10
 #, elixir-autogen, elixir-format
 msgid "Untitled"
@@ -60,16 +60,17 @@ msgid "We can't find the internet"
 msgstr ""
 
 #: lib/listic_web/components/core_components.ex:84
+#: lib/listic_web/live/outline_live/show.ex:325
 #, elixir-autogen, elixir-format
 msgid "close"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:185
+#: lib/listic_web/live/outline_live/show.ex:259
 #, elixir-autogen, elixir-format
 msgid "Back to overview"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:48
+#: lib/listic_web/live/outline_live/show.ex:72
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
 msgstr ""
@@ -89,7 +90,22 @@ msgstr ""
 msgid "Your name"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:191
+#: lib/listic_web/live/outline_live/show.ex:265
 #, elixir-autogen, elixir-format
 msgid "Editors of this list"
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.ex:309
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted an empty item"
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.ex:311
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted “%{text}”"
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.ex:320
+#, elixir-autogen, elixir-format
+msgid "Restore"
 msgstr ""

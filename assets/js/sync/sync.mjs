@@ -6,6 +6,10 @@
 // Verbindungen. Die anderen stehen im bestätigten Stand und werden mit jeder
 // Änderung umgerechnet, in der Anzeige auch an den wartenden eigenen.
 //
+// Außerdem hält es die offenen Lösch-Hinweise (`notices`): Löscht ein anderer
+// Bearbeiter den Zweig mit dem eigenen Cursor, entsteht einer; Schließen und
+// Wiederherstellen nehmen ihn weg. Ein voller Stand (`load`) lässt sie stehen.
+//
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
 // als unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
@@ -29,8 +33,12 @@ export class Sync {
   // Ob der eigene Cursor sich seit der letzten Meldung geändert haben kann.
   #cursorUnreported = false
   #connection = null
-  // Die Bearbeiter der anderen Verbindungen nach Verbindungs-ID.
+  // Die Bearbeiter der Verbindungen nach Verbindungs-ID.
   #editors = new Map()
+  // Die offenen Lösch-Hinweise `{item, name, text}` in der Reihenfolge ihres
+  // Entstehens, höchstens einer je Eintrag. Ein voller Stand verwirft sie
+  // nicht.
+  #notices = []
 
   // `newId` erzeugt die Kennung jeder neuen eigenen Änderung, `newItemId`
   // die ID jedes neu angelegten Eintrags, eine UUID in Kleinbuchstaben.
@@ -49,6 +57,7 @@ export class Sync {
   // unterwegs ist; eine Antwort auf sie ignoriert `rejected` danach, und
   // eine spätere Annahme zählt `accepted` als fremde Änderung. Die
   // Verbindung ist neu; ein eigener Cursor wird deshalb erneut gemeldet.
+  // Die offenen Lösch-Hinweise bleiben stehen.
   load({process, revision, state, connection = null, connections = []}) {
     this.#process = process
     this.#revision = revision
@@ -162,15 +171,23 @@ export class Sync {
   }
 
   // Stellt den gelöschten Eintrag `item` samt allem darunter an seinem
-  // alten Platz wieder her. Der eigene Cursor bleibt, wo er ist. Wirft einen
-  // `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie bei `edit`
-  // entscheidet allein der Server, ob das Wiederherstellen gilt.
+  // alten Platz wieder her und schließt den Lösch-Hinweis zu ihm. Der eigene
+  // Cursor bleibt, wo er ist. Wirft einen `TypeError`, wenn die Änderung
+  // fehlerhaft aufgebaut ist. Wie bei `edit` entscheidet allein der Server,
+  // ob das Wiederherstellen gilt; lehnt er ab, bleibt der Hinweis geschlossen.
   restore({item}) {
     const change = {type: "restore", item}
     if (!wellFormed(change)) throw new TypeError("Wiederherstellen ist fehlerhaft aufgebaut")
 
     this.#queue.push({id: this.#newId(), change})
+    this.dismiss({item})
     this.#refresh()
+  }
+
+  // Schließt den Lösch-Hinweis zum Eintrag `item`, falls es einen gibt. Der
+  // Eintrag bleibt gelöscht.
+  dismiss({item}) {
+    this.#notices = this.#notices.filter((notice) => notice.item !== item)
   }
 
   // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie
@@ -179,7 +196,12 @@ export class Sync {
   // Warteschlange nachgezogen. Wirft, wenn `revision` nicht genau auf die
   // bisherige folgt oder die Änderung auf dem bestätigten Stand nicht gilt;
   // der Stand bleibt dann unverändert, und der Aufrufer muss neu beitreten.
-  accepted({revision, id, change}) {
+  //
+  // Löscht eine fremde Änderung den Zweig mit dem eigenen Cursor, entsteht
+  // ein Lösch-Hinweis mit dem Namen des Absenders `sender` (`{connection,
+  // editor}`), außer der Absender ist der eigene Bearbeiter, etwa in einem
+  // anderen Fenster.
+  accepted({revision, id, change, sender}) {
     if (revision !== this.#revision + 1) {
       throw new Error(`Revision ${revision} folgt nicht auf ${this.#revision}`)
     }
@@ -205,7 +227,18 @@ export class Sync {
     }
 
     this.#refresh()
-    if (deleted !== null) this.#placeAfterDelete(before, deleted)
+
+    if (deleted !== null) {
+      this.#placeAfterDelete(before, deleted)
+      if (!this.#ownEditor(sender)) this.#notify(deleted, sender.editor.name, textOf(before, deleted))
+    }
+  }
+
+  // Die offenen Lösch-Hinweise `{item, name, text}`: der gelöschte Eintrag,
+  // der Name des Löschenden und der Text, den der Eintrag zuletzt in der
+  // Anzeige hatte.
+  notices() {
+    return this.#notices.map((notice) => ({...notice}))
   }
 
   // Setzt den eigenen Cursor `{target, anchor, head}`, gemessen am
@@ -309,6 +342,18 @@ export class Sync {
     this.#inFlight = true
     const [{id, change}] = this.#queue
     return {id, process: this.#process, revision: this.#revision, change}
+  }
+
+  // Ob der Absender einer Änderung der eigene Bearbeiter ist, in dieser oder
+  // einer anderen Verbindung.
+  #ownEditor(sender) {
+    const own = this.#editors.get(this.#connection)
+    return sender.connection === this.#connection || (own !== undefined && sender.editor.id === own.id)
+  }
+
+  // Legt einen Lösch-Hinweis an; ein älterer zum selben Eintrag weicht ihm.
+  #notify(item, name, text) {
+    this.#notices = [...this.#notices.filter((notice) => notice.item !== item), {item, name, text}]
   }
 
   // Setzt den eigenen Cursor nach dem Löschen des Eintrags `item`, der im

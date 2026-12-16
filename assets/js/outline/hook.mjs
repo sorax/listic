@@ -30,11 +30,17 @@
 // bekommt das Ziel des eigenen Cursors den Fokus, damit Weitertippen dort
 // landet.
 //
-// Mit der LiveView spricht er über vier Ereignisse: `join` tritt bei und
+// Mit der LiveView spricht er über fünf Ereignisse: `join` tritt bei und
 // bekommt den vollen Stand als Antwort, `submit` reicht die nächste
-// Änderung ein, `cursor` meldet den eigenen Cursor, und `stream` bringt den
-// Strom des Listen-Prozesses in seiner Reihenfolge. Diese vier führt
+// Änderung ein, `cursor` meldet den eigenen Cursor, `notices` meldet die
+// vollständige Liste der offenen Lösch-Hinweise, und `stream` bringt den
+// Strom des Listen-Prozesses in seiner Reihenfolge. Diese fünf führt
 // `Connection` (`connection.mjs`).
+//
+// Die Lösch-Hinweise zeichnet die LiveView. Ihre Knöpfe schicken die
+// DOM-Ereignisse `outline:restore` und `outline:dismiss` mit der ID des
+// gelöschten Eintrags (`detail.item`) an den Bereich des Hooks; er reicht sie
+// an das Sync-Modul, das wiederherstellt oder den Hinweis schließt.
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
@@ -185,6 +191,26 @@ export const Outline = {
     // der fremden Cursor.
     this.onResize = () => this.drawCursors()
     window.addEventListener("resize", this.onResize)
+
+    this.el.addEventListener("outline:restore", (event) => this.restore(event.detail.item))
+    this.el.addEventListener("outline:dismiss", (event) => this.dismiss(event.detail.item))
+  },
+
+  // „Wiederherstellen“ im Lösch-Hinweis: reiht das Wiederherstellen als
+  // eigene Änderung ein; das Sync-Modul schließt dabei den Hinweis. Der
+  // eigene Cursor bleibt, wo er ist.
+  restore(item) {
+    if (!this.connection.joined) return
+
+    this.sync.restore({item})
+    this.render()
+    this.submit()
+  },
+
+  // Schließt den Lösch-Hinweis; der Eintrag bleibt gelöscht.
+  dismiss(item) {
+    this.sync.dismiss({item})
+    this.submit()
   },
 
   // Enter: legt einen Eintrag an oder springt, wie `enterAction` es sagt,
