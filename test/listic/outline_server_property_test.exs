@@ -9,6 +9,7 @@ defmodule Listic.OutlineServerPropertyTest do
   alias Listic.Outlines.Item
   alias Listic.Sync
   alias Listic.Sync.State
+  alias Listic.Sync.Text
 
   @editors [
     %Editor{id: "e-alice", name: "Alice", color: "#dc2626"},
@@ -18,12 +19,16 @@ defmodule Listic.OutlineServerPropertyTest do
 
   @observer %Editor{id: "e-dave", name: "Dave", color: "#9333ea"}
 
-  # Eine Text-Änderung, ein Anlegen, ein Teilen, ein Verschieben, ein
-  # Abhaken, ein Löschen oder ein Wiederherstellen als Zufallszahlen;
+  # Eine Text-Änderung, ein Anlegen, ein Teilen, ein Verschmelzen, ein
+  # Verschieben, ein Abhaken, ein Löschen oder ein Wiederherstellen als
+  # Zufallszahlen;
   # `build_change/2` macht daraus eine Änderung auf dem Stand ihrer Revision.
   # `lag` sagt, wie viele Revisionen sie hinter der aktuellen formuliert ist.
   # Text-Änderungen, Anlegen und Teilen gelten auf diesem Stand. Teilen trifft
-  # einen sichtbaren Eintrag an einer Zeichengrenze (`at`). Ein Anlegen kommt
+  # einen sichtbaren Eintrag an einer Zeichengrenze (`at`). Verschmelzen
+  # trifft einen sichtbaren Eintrag ohne sichtbare Unter-Einträge mit dem
+  # Eintrag darüber; gibt es keinen solchen, verschmilzt es einen Eintrag mit
+  # sich selbst und wird abgelehnt. Ein Anlegen kommt
   # hinter einen sichtbaren Eintrag (`:after`), als ersten unter ihn
   # (`:first_child`) oder als ersten auf oberste Ebene (`:first`).
   # Verschieben wählt Eintrag, Elternteil (`parent`) und Vorgänger (`after`)
@@ -40,6 +45,7 @@ defmodule Listic.OutlineServerPropertyTest do
           {3, constant(:text)},
           {1, constant(:create)},
           {2, constant(:split)},
+          {2, constant(:merge)},
           {2, constant(:move)},
           {1, constant(:check)},
           {2, constant(:delete)},
@@ -75,7 +81,7 @@ defmodule Listic.OutlineServerPropertyTest do
   # Der Beobachter reicht nichts ein und meldet keinen Cursor; so enthält sein
   # Strom alles, was den Stand des Prozesses ändert, auch die Cursor aller
   # anderen Verbindungen.
-  property "zufällige Text-Änderungen, Anlegen, Teilen, Verschieben, Abhaken, Löschen, Wiederherstellen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
+  property "zufällige Text-Änderungen, Anlegen, Teilen, Verschmelzen, Verschieben, Abhaken, Löschen, Wiederherstellen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items
@@ -139,7 +145,7 @@ defmodule Listic.OutlineServerPropertyTest do
       replayed = Map.fetch!(states, map_size(states) - 1)
       checker = connect(outline.id, hd(@editors))
       assert checker.joined.state == replayed
-      assert_valid(replayed, initial)
+      assert_valid(replayed, initial, merged(states))
 
       Enum.each([checker | connections], &stop_connection/1)
       flush_stream()
@@ -160,14 +166,25 @@ defmodule Listic.OutlineServerPropertyTest do
   # Verbindung: angenommen oder abgelehnt. Abgelehnt wird nur ein
   # Verschieben oder ein Anlegen, dessen Platz eine andere Verschiebung
   # verändert hat, eine Änderung an einem Eintrag, den inzwischen jemand
-  # gelöscht hat, und ein Wiederherstellen, das nicht oder nicht mehr gilt.
+  # gelöscht oder verschmolzen hat, ein Wiederherstellen, das nicht oder
+  # nicht mehr gilt, und ein Verschmelzen, dessen Eintrag inzwischen
+  # Unter-Einträge oder einen anderen Eintrag über sich hat.
   defp answer(%{pid: pid}, id) do
     receive do
       {:stream, ^pid, {:accepted, %{id: ^id}}} ->
         :accepted
 
       {:stream, ^pid, {:rejected, %{id: ^id, reason: reason}}} ->
-        assert reason in [:cycle, :not_a_child, :deleted_item, :not_deleted]
+        assert reason in [
+                 :cycle,
+                 :not_a_child,
+                 :deleted_item,
+                 :not_deleted,
+                 :unknown_item,
+                 :has_children,
+                 :not_above
+               ]
+
         :rejected
     after
       1_000 -> flunk("keine Antwort auf die Einreichung #{id}")
@@ -216,6 +233,25 @@ defmodule Listic.OutlineServerPropertyTest do
   defp build_change(state, %{kind: :split} = edit) do
     item = pick(visible_items(state), edit.target)
     split_item(item, pick(boundaries(state.items[item].text), edit.at), Ecto.UUID.generate())
+  end
+
+  defp build_change(state, %{kind: :merge} = edit) do
+    candidates =
+      for id <- visible_items(state),
+          not State.visible_children?(state, id),
+          above = State.item_above(state, id),
+          above != nil,
+          do: {id, above}
+
+    case candidates do
+      [] ->
+        item = pick(visible_items(state), edit.target)
+        merge_item(item, item, 0)
+
+      candidates ->
+        {item, above} = pick(candidates, edit.target)
+        merge_item(item, above, Text.utf16_length(state.items[above].text))
+    end
   end
 
   defp build_change(state, %{kind: :move} = edit) do
@@ -295,11 +331,21 @@ defmodule Listic.OutlineServerPropertyTest do
     |> then(&[0 | &1])
   end
 
+  # Die Einträge, die ein angenommenes Verschmelzen hat verschwinden lassen.
+  defp merged(states) do
+    for {revision, state} <- states,
+        revision > 0,
+        id <- Map.keys(Map.fetch!(states, revision - 1).items),
+        not Map.has_key?(state.items, id),
+        into: MapSet.new(),
+        do: id
+  end
+
   # Der Baum ist gültig: Jeder Eintrag steht genau einmal unter seinem
-  # Elternteil, ohne Kreis, kein Eintrag des Anfangs fehlt, und mindestens
-  # einer ist sichtbar.
-  defp assert_valid(state, initial) do
-    assert Enum.all?(Map.keys(initial.items), &Map.has_key?(state.items, &1))
+  # Elternteil, ohne Kreis, kein Eintrag des Anfangs fehlt, außer er ist
+  # verschmolzen, und mindestens einer ist sichtbar.
+  defp assert_valid(state, initial, merged) do
+    for id <- Map.keys(initial.items), do: assert(Map.has_key?(state.items, id) or id in merged)
 
     placed = state.children |> Map.values() |> List.flatten()
     assert Enum.sort(placed) == Enum.sort(Map.keys(state.items))
