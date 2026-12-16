@@ -837,6 +837,27 @@ describe("teilweise angenommene Schritte", () => {
     assert.deepEqual(drain(sync), [{type: "check", item: "a", value: false}])
   })
 
+  test("wird ein Rückgängig von Tippen abgelehnt, bleibt der ältere wiederholbare Schritt auf dem Stand ohne das Abgelehnte formuliert", () => {
+    const {sync, clock} = loaded([{id: "a", text: ""}, {id: "b", text: "Brot"}])
+    sync.edit("a", [{insert: "X"}], {target: "a", anchor: 1, head: 1})
+    drain(sync)
+    clock.advance(2000)
+    sync.edit("a", [{retain: 1}, {insert: "Y"}], {target: "a", anchor: 2, head: 2})
+    drain(sync)
+
+    sync.undo()
+    drain(sync)
+    sync.undo()
+    const undo = sync.nextSubmission()
+    foreign(sync, 4, {type: "delete", item: "a", replacement: uuid(300)})
+    sync.rejected({id: undo.id})
+    foreign(sync, 5, {type: "restore", item: "a"})
+
+    assert.equal(sync.redo(), true)
+    assert.deepEqual(drain(sync), [textChange("a", [{retain: 1}, {insert: "Y"}])])
+    assert.deepEqual(texts(sync), ["XY", "Brot"])
+  })
+
   test("wurde von einem Wiederholen nichts angenommen, entfällt der Schritt, und das nächste Rückgängig nimmt den Schritt davor", () => {
     const {sync} = loaded([{id: "a", text: "Milch"}, {id: "b", text: "Brot"}])
     sync.check({item: "b", value: true})
