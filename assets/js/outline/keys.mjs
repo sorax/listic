@@ -1,5 +1,6 @@
-// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓, Strg/Cmd+Enter, Backspace und
-// Strg/Cmd+Shift+Backspace auf der Listen-Seite tun, ohne DOM. Der Hook liest die Tasten und reicht das
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓, Strg/Cmd+Enter, Backspace,
+// Strg/Cmd+Shift+Backspace, Strg/Cmd+Z und Strg/Cmd+Shift+Z auf der
+// Listen-Seite tun, ohne DOM. Der Hook liest die Tasten und reicht das
 // Ergebnis an das Sync-Modul oder setzt den Cursor; entschieden wird hier, am
 // angezeigten Stand in JSON-Form. Wie überall zählen nur sichtbare, also
 // nicht gelöschte Einträge als Unter-Einträge, Geschwister, Vorgänger und
@@ -185,4 +186,21 @@ function visibleEntries(view) {
 
 function visible(item) {
   return !item.deleted
+}
+
+// Ob eine Taste rückgängig macht (`"undo"`, Strg/Cmd+Z) oder wiederholt
+// (`"redo"`, Strg/Cmd+Shift+Z), oder `null`. `keys` trägt `key` und die
+// Zusatztasten wie ein `KeyboardEvent`.
+export function historyAction({key, ctrlKey, metaKey, shiftKey, altKey}) {
+  if (key.toLowerCase() !== "z" || !(ctrlKey || metaKey) || altKey) return null
+  return shiftKey ? "redo" : "undo"
+}
+
+// Ob eine Eingabe das Rückgängig (`"undo"`) oder Wiederholen (`"redo"`) des
+// Browsers ist, etwa aus dem Menü, oder `null`; `inputType` wie in einem
+// `InputEvent`.
+export function historyInputAction(inputType) {
+  if (inputType === "historyUndo") return "undo"
+  if (inputType === "historyRedo") return "redo"
+  return null
 }

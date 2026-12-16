@@ -10,6 +10,14 @@
 // Bearbeiter den Zweig mit dem eigenen Cursor, entsteht einer; Schließen und
 // Wiederherstellen nehmen ihn weg. Ein voller Stand (`load`) lässt sie stehen.
 //
+// Und es führt den Verlauf der eigenen Schritte für Rückgängig (`undo`) und
+// Wiederholen (`redo`). Jede eigene Änderung wird ein Schritt aus ihrer
+// Umkehrung; zusammenhängendes Tippen im selben Ziel ohne Pause von mehr als
+// einer Sekunde und ohne Cursorsprung bleibt ein Schritt. Rückgängig und
+// Wiederholen reichen die Änderungen eines Schritts als gewöhnliche neue ein,
+// und deren Umkehrung wird der Gegenschritt. Fremde Änderungen werden durch
+// beide Stapel nachgezogen; ein voller Stand leert den Verlauf.
+//
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
 // als unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
