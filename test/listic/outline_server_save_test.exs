@@ -443,6 +443,32 @@ defmodule Listic.OutlineServerSaveTest do
       assert Enum.sort(stored) == Enum.sort([first.id, recent.id, last.id])
       for id <- [expired.id, below.id, deeper.id, nested.id], do: refute(id in stored)
     end
+
+    test "nach dem Entfernen abgelaufener Einträge stehen die übrigen Geschwister lückenlos auf ihren Plätzen, und das nächste Speichern behält die Reihenfolge" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      old = DateTime.add(DateTime.utc_now(), -31, :day)
+
+      seed_item(outline, %{text: "alt 1", position: 1, deleted_at: old})
+      seed_item(outline, %{text: "alt 2", position: 2, deleted_at: old})
+      b = seed_item(outline, %{text: "B", position: 3})
+      c = seed_item(outline, %{text: "C", position: 4})
+      seed_item(outline, %{text: "alt innen", parent_id: first.id, position: 0, deleted_at: old})
+      inner = seed_item(outline, %{text: "innen", parent_id: first.id, position: 1})
+
+      alice = connect(outline.id, @alice)
+
+      assert positions(outline) == %{first.id => 0, b.id => 1, c.id => 2, inner.id => 0}
+
+      submit(alice, "k1", 0, insert(c.id, 1, "!"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+
+      b_id = b.id
+      c_id = c.id
+      assert %{"items" => [_first, %{"id" => ^b_id}, %{"id" => ^c_id}]} = restart(outline, alice)
+      assert positions(outline) == %{first.id => 0, b.id => 1, c.id => 2, inner.id => 0}
+    end
   end
 
   describe "wenn das Schreiben fehlschlägt" do
@@ -664,6 +690,8 @@ defmodule Listic.OutlineServerSaveTest do
     do: Ash.Seed.seed!(Item, Map.put(attrs, :outline_id, outline.id))
 
   defp load_items(outline), do: Outlines.get_outline!(outline.id, load: [:items]).items
+
+  defp positions(outline), do: Map.new(load_items(outline), &{&1.id, &1.position})
 
   defp texts(outline), do: Map.new(load_items(outline), &{&1.id, &1.text})
 

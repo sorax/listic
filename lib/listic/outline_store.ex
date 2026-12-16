@@ -16,7 +16,8 @@ defmodule Listic.OutlineStore do
   als Löschzeitpunkt; wird er wiederhergestellt, nimmt er ihn zurück. Ein
   Eintrag, der gelöscht bleibt, behält seinen Löschzeitpunkt. Beim Laden
   entfernt `load/1` endgültig alle Einträge, die vor mehr als 30 Tagen
-  gelöscht wurden, samt allem darunter.
+  gelöscht wurden, samt allem darunter, und rückt ihre Geschwister lückenlos
+  nach.
   """
 
   require Ash.Query
@@ -32,7 +33,9 @@ defmodule Listic.OutlineStore do
   Lädt den Stand einer Liste samt gelöschter Einträge.
 
   Vorher entfernt es endgültig alle Einträge der Liste, deren Löschzeitpunkt
-  mehr als 30 Tage zurückliegt, samt allem darunter.
+  mehr als 30 Tage zurückliegt, samt allem darunter, und schreibt in derselben
+  Transaktion die Plätze der übrigen Einträge lückenlos neu, damit die
+  Datenbank die Plätze des geladenen Stands hält.
 
   Eine unbekannte oder ungültige Listen-ID ergibt `{:error, :not_found}`;
   andere Fehler werden ausgelöst.
@@ -48,7 +51,14 @@ defmodule Listic.OutlineStore do
 
   # Entfernt die abgelaufenen Einträge samt allem darunter in einem einzigen
   # DELETE, damit kein Unter-Eintrag zwischendurch an einem fehlenden
-  # Elternteil hängt. Gibt die übrigen Einträge zurück.
+  # Elternteil hängt, und rückt in derselben Transaktion die übrigen
+  # Geschwister lückenlos auf ihre Plätze ab 0. Gibt die übrigen Einträge mit
+  # ihren neuen Plätzen zurück.
+  #
+  # Der geladene Stand dient dem Listen-Prozess als zuletzt geschriebener;
+  # `save/4` schreibt nur, was sich ihm gegenüber geändert hat. Stünden in der
+  # Datenbank andere Plätze als im Stand, entstünden beim nächsten Speichern
+  # doppelte Plätze unter denselben Geschwistern.
   defp purge_expired(items) do
     cutoff = DateTime.add(DateTime.utc_now(), -@retention_days, :day)
 
@@ -59,16 +69,42 @@ defmodule Listic.OutlineStore do
           do: item.id
 
     removed = with_descendants(items, expired)
+    placed = items |> Enum.reject(&MapSet.member?(removed, &1.id)) |> close_gaps()
+    moved = for {item, position} <- placed, item.position != position, do: {item, position}
 
-    if MapSet.size(removed) > 0 do
-      ids = MapSet.to_list(removed)
-
-      Item
-      |> Ash.Query.filter(id in ^ids)
-      |> Ash.bulk_destroy!(:purge, %{}, strategy: :atomic)
+    if MapSet.size(removed) > 0 or moved != [] do
+      purge(MapSet.to_list(removed), moved)
     end
 
-    Enum.reject(items, &MapSet.member?(removed, &1.id))
+    Enum.map(placed, fn {item, position} -> %{item | position: position} end)
+  end
+
+  defp purge(removed_ids, moved) do
+    result =
+      Ash.transact(Item, fn ->
+        if removed_ids != [] do
+          Item
+          |> Ash.Query.filter(id in ^removed_ids)
+          |> Ash.bulk_destroy!(:purge, %{}, strategy: :atomic)
+        end
+
+        for {item, position} <- moved, do: Ash.update!(item, %{position: position}, action: :save)
+      end)
+
+    case result do
+      {:ok, _items} -> :ok
+      {:error, error} -> raise error
+    end
+  end
+
+  # Jeder Eintrag mit seinem Platz unter den Geschwistern, wenn sie in ihrer
+  # Reihenfolge lückenlos ab 0 zählen.
+  defp close_gaps(items) do
+    items
+    |> Enum.group_by(& &1.parent_id)
+    |> Enum.flat_map(fn {_parent, siblings} ->
+      siblings |> Enum.sort_by(& &1.position) |> Enum.with_index()
+    end)
   end
 
   defp with_descendants(items, ids) do
