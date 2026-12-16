@@ -146,6 +146,13 @@ defmodule Listic.ConnectionHelpers do
   @doc "Ein Wiederherstellen: nimmt die Markierung des Eintrags `item` zurück."
   def restore_item(item), do: %{"type" => "restore", "item" => item}
 
+  @doc """
+  Ein Teilen: der Text des Eintrags `item` ab `position` wird zum neuen
+  Eintrag `new_item`.
+  """
+  def split_item(item, position, new_item),
+    do: %{"type" => "split", "item" => item, "position" => position, "new_item" => new_item}
+
   @doc "Eine Text-Änderung, die an `at` Text einfügt."
   def insert(target, 0, text), do: text(target, [%{"insert" => text}])
   def insert(target, at, text), do: text(target, [%{"retain" => at}, %{"insert" => text}])

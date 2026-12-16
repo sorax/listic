@@ -256,6 +256,46 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "geteilte Einträge" do
+    test "stehen nach Beenden und Neustart mit ihrem Text am selben Platz, auch als erster Unter-Eintrag" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      put_text(first, "Milch und Brot")
+      under = seed_item(outline, %{text: "darunter", parent_id: first.id, position: 0})
+      last = seed_item(outline, %{text: "Käse und Wurst", position: 1, checked: true})
+      alice = connect(outline.id, @alice)
+      [behind_first, behind_last] = for _ <- 1..2, do: Ecto.UUID.generate()
+
+      changes = [
+        split_item(first.id, 5, behind_first),
+        split_item(last.id, 4, behind_last)
+      ]
+
+      for {change, revision} <- Enum.with_index(changes) do
+        submit(alice, "k#{revision}", revision, change)
+        assert {:accepted, %{revision: _revision}} = next_event(alice)
+      end
+
+      assert %{
+               "items" => [
+                 %{
+                   "id" => first_id,
+                   "text" => "Milch",
+                   "children" => [
+                     %{"id" => ^behind_first, "text" => " und Brot", "checked" => false},
+                     %{"id" => under_id}
+                   ]
+                 },
+                 %{"id" => last_id, "text" => "Käse", "checked" => true},
+                 %{"id" => ^behind_last, "text" => " und Wurst", "checked" => false}
+               ]
+             } = restart(outline, alice)
+
+      assert {first_id, under_id, last_id} == {first.id, under.id, last.id}
+    end
+  end
+
   describe "verschobene Einträge" do
     test "stehen nach Beenden und Neustart am neuen Platz, samt allem darunter" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
