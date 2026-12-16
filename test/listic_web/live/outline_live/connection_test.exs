@@ -194,24 +194,26 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
         "connections" => connections
       })
 
-      assert Enum.sort_by(connections, & &1["editor"]["name"]) == [
-               %{
-                 "id" => bob.joined.connection,
-                 "editor" => %{"id" => "e-bob", "name" => "Bob", "color" => "#2563eb"},
-                 "cursor" => %{"target" => item, "anchor" => 0, "head" => 0}
-               },
-               %{
-                 "id" => carol.joined.connection,
-                 "editor" => %{"id" => "e-carol", "name" => "Carol", "color" => "#16a34a"},
-                 "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0}
-               },
-               %{
-                 "id" => page,
-                 "editor" =>
-                   connections |> Enum.find(&(&1["id"] == page)) |> Map.fetch!("editor"),
-                 "cursor" => nil
-               }
-             ]
+      # Der Bearbeiter der Seite trägt einen Zufallsnamen; deshalb nach Verbindung sortieren.
+      expected = [
+        %{
+          "id" => bob.joined.connection,
+          "editor" => %{"id" => "e-bob", "name" => "Bob", "color" => "#2563eb"},
+          "cursor" => %{"target" => item, "anchor" => 0, "head" => 0}
+        },
+        %{
+          "id" => carol.joined.connection,
+          "editor" => %{"id" => "e-carol", "name" => "Carol", "color" => "#16a34a"},
+          "cursor" => %{"target" => "title", "anchor" => 0, "head" => 0}
+        },
+        %{
+          "id" => page,
+          "editor" => connections |> Enum.find(&(&1["id"] == page)) |> Map.fetch!("editor"),
+          "cursor" => nil
+        }
+      ]
+
+      assert Enum.sort_by(connections, & &1["id"]) == Enum.sort_by(expected, & &1["id"])
     end)
   end
 
