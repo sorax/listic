@@ -18,6 +18,8 @@ defmodule ListicWeb.OutlineLive.Show do
   - `"cursor"`: meldet den eigenen Cursor mit `process`, `revision` und
     `cursor` (`{"target", "anchor", "head"}` oder `null`). Es gibt keine
     Antwort.
+  - `"notices"`: meldet die vollständige Liste der offenen Lösch-Hinweise
+    `notices`, jeder mit `item`, `name` und `text`. Es gibt keine Antwort.
 
   ## Ereignisse an den Hook
 
@@ -34,6 +36,15 @@ defmodule ListicWeb.OutlineLive.Show do
   der Antwort auf das Beitreten und aus „gekommen“ und „gegangen“ im Strom.
   Ein Bearbeiter erscheint einmal, auch mit mehreren Verbindungen, und
   verschwindet erst mit seiner letzten.
+
+  ## Lösch-Hinweise
+
+  Die offenen Lösch-Hinweise gehören zum Sync-Modul im Browser. Die LiveView
+  zeichnet sie nur, jedes Mal aus der vollständigen Liste, die der Hook
+  meldet; den Wortlaut bestimmt sie. Die Knöpfe „Wiederherstellen“ und
+  „Schließen“ gehen nicht über den Server: Sie schicken die DOM-Ereignisse
+  `outline:restore` und `outline:dismiss` mit der ID des gelöschten Eintrags
+  (`detail.item`) an den Bereich des Hooks.
   """
   use ListicWeb, :live_view
 
@@ -51,7 +62,8 @@ defmodule ListicWeb.OutlineLive.Show do
          |> assign(:page_title, Title.display(outline))
          |> assign(:outline, outline)
          |> assign(:connections, %{})
-         |> stream(:editors, [])}
+         |> stream(:editors, [])
+         |> stream(:notices, [])}
 
       # Unknown and malformed IDs both end up here; other errors crash.
       {:error, %Ash.Error.Invalid{}} ->
@@ -103,6 +115,18 @@ defmodule ListicWeb.OutlineLive.Show do
 
     {:noreply, socket}
   end
+
+  def handle_event("notices", %{"notices" => notices}, socket) when is_list(notices) do
+    {:noreply, stream(socket, :notices, Enum.flat_map(notices, &notice_from_wire/1), reset: true)}
+  end
+
+  # Was nicht die Form eines Hinweises hat, kann nur ein fehlerhafter Hook
+  # schicken; es wird übergangen.
+  defp notice_from_wire(%{"item" => item, "name" => name, "text" => text})
+       when is_binary(item) and is_binary(name) and is_binary(text),
+       do: [%{id: item, name: name, text: text}]
+
+  defp notice_from_wire(_notice), do: []
 
   # Jeder Bearbeiter einmal, der eigene vorn. Den eigenen liefert die
   # Bearbeiter-Auskunft: Ein anderes Fenster desselben Bearbeiters kann noch
@@ -267,6 +291,45 @@ defmodule ListicWeb.OutlineLive.Show do
         data-title-placeholder={gettext("Untitled")}
       >
       </div>
+
+      <ul
+        id="notices"
+        phx-update="stream"
+        aria-live="polite"
+        class="fixed right-4 bottom-4 z-40 flex w-80 flex-col gap-2 sm:w-96"
+      >
+        <li
+          :for={{dom_id, notice} <- @streams.notices}
+          id={dom_id}
+          role="status"
+          class="flex items-center gap-3 rounded-lg border border-zinc-200 bg-white py-2.5 pr-2 pl-4 text-sm text-zinc-700 shadow-lg dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+        >
+          <p class="min-w-0 flex-1 truncate">
+            <%= if notice.text == "" do %>
+              {gettext("%{name} deleted an empty item", name: notice.name)}
+            <% else %>
+              {gettext("%{name} deleted “%{text}”", name: notice.name, text: notice.text)}
+            <% end %>
+          </p>
+          <button
+            id={"restore-#{notice.id}"}
+            type="button"
+            phx-click={JS.dispatch("outline:restore", to: "#outline", detail: %{item: notice.id})}
+            class="shrink-0 rounded-md px-2 py-1 font-medium text-zinc-900 transition hover:bg-zinc-100 active:scale-95 dark:text-zinc-100 dark:hover:bg-zinc-800"
+          >
+            {gettext("Restore")}
+          </button>
+          <button
+            id={"dismiss-#{notice.id}"}
+            type="button"
+            aria-label={gettext("close")}
+            phx-click={JS.dispatch("outline:dismiss", to: "#outline", detail: %{item: notice.id})}
+            class="shrink-0 rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <.icon name="hero-x-mark-mini" class="size-4" />
+          </button>
+        </li>
+      </ul>
     </Layouts.app>
     """
   end
