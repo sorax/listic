@@ -16,11 +16,15 @@ defmodule Listic.OutlineServerPropertyTest do
     %Editor{id: "e-carol", name: "Carol", color: "#16a34a"}
   ]
 
-  # Eine Text-Änderung als Zufallszahlen; `build_change/2` macht daraus eine
-  # Änderung, die auf dem Stand ihrer Revision gilt. `lag` sagt, wie viele
-  # Revisionen sie hinter der aktuellen formuliert ist.
+  # Eine Text-Änderung oder ein Anlegen als Zufallszahlen; `build_change/2`
+  # macht daraus eine Änderung, die auf dem Stand ihrer Revision gilt. `lag`
+  # sagt, wie viele Revisionen sie hinter der aktuellen formuliert ist. Ein
+  # Anlegen kommt hinter einen sichtbaren Eintrag (`:after`), als ersten
+  # unter ihn (`:first_child`) oder als ersten auf oberste Ebene (`:first`).
   defp edit do
     fixed_map(%{
+      kind: frequency([{3, constant(:text)}, {1, constant(:create)}]),
+      place: member_of([:after, :first_child, :first]),
       lag: integer(0..6),
       target: non_negative_integer(),
       at: non_negative_integer(),
@@ -45,7 +49,7 @@ defmodule Listic.OutlineServerPropertyTest do
 
   # Der Beobachter meldet keinen Cursor; so enthält sein Strom alles, was den
   # Stand des Prozesses ändert, auch die Cursor aller anderen Verbindungen.
-  property "zufällige Text-Änderungen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
+  property "zufällige Text-Änderungen, Anlegen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
       outline = Outlines.create_outline!()
       [first] = Outlines.get_outline!(outline.id, load: [:items]).items
@@ -146,6 +150,18 @@ defmodule Listic.OutlineServerPropertyTest do
     end
   end
 
+  defp build_change(state, %{kind: :create} = edit) do
+    item = Ecto.UUID.generate()
+    items = visible_items(state)
+    anchor = Enum.at(items, rem(edit.target, length(items)))
+
+    case edit.place do
+      :after -> create(item, state.items[anchor].parent, anchor)
+      :first_child -> create(item, anchor, nil)
+      :first -> create(item, nil, nil)
+    end
+  end
+
   defp build_change(state, edit) do
     targets = [:title | visible_items(state)]
     target = Enum.at(targets, rem(edit.target, length(targets)))
@@ -170,6 +186,18 @@ defmodule Listic.OutlineServerPropertyTest do
     text(State.target_to_wire(target), delta)
   end
 
+  # Die Einträge über `id`; bricht bei einem Kreis ab, sobald sich einer
+  # wiederholt.
+  defp ancestors(state, id, seen) do
+    case state.items[id].parent do
+      nil ->
+        seen
+
+      parent ->
+        if parent in seen, do: [parent | seen], else: ancestors(state, parent, [parent | seen])
+    end
+  end
+
   defp visible_items(state) do
     state.items |> Map.keys() |> Enum.reject(&State.deleted?(state, &1)) |> Enum.sort()
   end
@@ -182,9 +210,23 @@ defmodule Listic.OutlineServerPropertyTest do
     |> then(&[0 | &1])
   end
 
+  # Der Baum ist gültig: Jeder Eintrag steht genau einmal unter seinem
+  # Elternteil, ohne Kreis, kein Eintrag des Anfangs fehlt, und mindestens
+  # einer ist sichtbar.
   defp assert_valid(state, initial) do
-    assert Map.keys(state.items) == Map.keys(initial.items)
-    assert state.children == initial.children
+    assert Enum.all?(Map.keys(initial.items), &Map.has_key?(state.items, &1))
+
+    placed = state.children |> Map.values() |> List.flatten()
+    assert Enum.sort(placed) == Enum.sort(Map.keys(state.items))
+
+    for {parent, ids} <- state.children, id <- ids do
+      assert state.items[id].parent == parent
+
+      assert ancestors(state, id, []) |> Enum.uniq() |> length() ==
+               length(ancestors(state, id, []))
+    end
+
+    assert visible_items(state) != []
 
     for text <- [state.title | Enum.map(Map.values(state.items), & &1.text)] do
       assert String.valid?(text)
