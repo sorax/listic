@@ -260,19 +260,23 @@ defmodule Listic.OutlineServerTest do
       submit(alice, "a1", 0, move(third.id, first.id, nil))
       submit(bob, "b1", 0, move(third.id, second.id, nil))
 
-      [via_alice, via_bob] =
+      [{via_alice, later}, {via_bob, later}] =
         for connection <- [alice, bob] do
-          Enum.reduce(1..2, connection.joined.state, fn revision, state ->
+          Enum.reduce(1..2, {connection.joined.state, nil}, fn revision, {state, _later} ->
             assert {:accepted, %{revision: ^revision, change: change}} = next_event(connection)
             assert {:ok, state} = Sync.apply_change(state, change)
-            state
+            {state, change}
           end)
         end
 
       assert via_alice == via_bob
       assert via_alice == connect(outline.id, @carol).joined.state
-      assert via_alice.children[first.id] == []
-      assert via_alice.children[second.id] == [third.id]
+
+      # Welche zuerst eingereiht wird, legt der Listen-Prozess fest; der
+      # Eintrag steht unter dem Elternteil der später eingereihten.
+      [earlier_parent] = [first.id, second.id] -- [later["parent"]]
+      assert via_alice.children[later["parent"]] == [third.id]
+      assert via_alice.children[earlier_parent] == []
     end
 
     test "würde die zweite von zwei gleichzeitigen Verschiebungen einen Kreis schließen, wird sie dem Absender abgelehnt" do
