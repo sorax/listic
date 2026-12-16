@@ -24,12 +24,12 @@
 // Ziels verändert hat. Nach jeder angenommenen Änderung hat der Server
 // mindestens einen sichtbaren Eintrag.
 //
-// Bekannte Grenze: Lehnt der Server ein eigenes Teilen oder Verschmelzen
-// ab, dürfen die eigenen Änderungen, die zu dem Zeitpunkt warteten, an
-// einer Stelle scheitern, die nicht zum Text passt (`length_mismatch`,
+// Bekannte Grenze: Lehnt der Server ein eigenes Verschmelzen ab, dürfen die
+// eigenen Änderungen, die zu dem Zeitpunkt warteten, an einer Stelle
+// scheitern, die nicht zum Text passt (`length_mismatch`,
 // `split_surrogate`). Das Sync-Modul nimmt ein abgelehntes Verschmelzen
-// zwar mit seiner Umkehrung heraus, ein abgelehntes Teilen aber nicht, und
-// greifen mehrere abgelehnte ineinander, passt die Stelle nicht immer.
+// zwar mit seiner Umkehrung heraus, greifen aber mehrere abgelehnte
+// ineinander, passt die Stelle nicht immer.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
@@ -141,8 +141,8 @@ class Client {
     this.lost = new Set()
     this.replacements = new Set()
     // Bis zu welcher eigenen Kennung Änderungen warteten, als der Server
-    // zuletzt ein eigenes Teilen oder Verschmelzen abgelehnt hat (bekannte
-    // Grenze, siehe oben).
+    // zuletzt ein eigenes Verschmelzen abgelehnt hat (bekannte Grenze, siehe
+    // oben).
     this.shaken = 0
 
     let next = 0
@@ -282,7 +282,7 @@ class Client {
       this.assertRejectable(this.pending, message.reason, message.serverState)
       if (this.pending.change.type === "create") this.lost.add(this.pending.change.item)
       if (this.pending.change.type === "split") this.lost.add(this.pending.change.new_item)
-      if (["split", "merge"].includes(this.pending.change.type)) this.shaken = this.issued()
+      if (this.pending.change.type === "merge") this.shaken = this.issued()
       this.pending = null
       this.sync.rejected(message)
       return
