@@ -23,10 +23,9 @@
 // und Verschmelzen auch, wenn der Eintrag dort Unter-Einträge oder einen
 // anderen Eintrag über sich hat oder ein anderes Verschmelzen die Länge des
 // Ziels verändert hat. Eine Änderung aus Rückgängig oder Wiederholen darf
-// aus jedem Grund scheitern, nur nicht, weil sie fehlerhaft aufgebaut ist:
-// Wann ein Schritt zum Schutz fremder Änderungen entfällt, regelt das
-// Sync-Modul noch nicht. Nach jeder angenommenen Änderung hat der Server
-// mindestens einen sichtbaren Eintrag.
+// aus jedem Grund scheitern, nur nicht, weil sie fehlerhaft aufgebaut ist;
+// danach geht keine weitere Änderung desselben Schritts hinaus. Nach jeder
+// angenommenen Änderung hat der Server mindestens einen sichtbaren Eintrag.
 //
 // Bekannte Grenze: Lehnt der Server ein eigenes Verschmelzen ab, dürfen die
 // eigenen Änderungen, die zu dem Zeitpunkt warteten, an einer Stelle
@@ -158,6 +157,11 @@ class Client {
     // eingereicht haben.
     this.replayed = new Set()
     this.replayedAccepted = 0
+    // Je Kennung aus Rückgängig oder Wiederholen alle Kennungen desselben
+    // Schritts, und die Kennungen, die nach einer Ablehnung in ihrem Schritt
+    // nicht mehr hinausgehen dürfen.
+    this.steps = new Map()
+    this.cut = new Set()
 
     let next = 0
     this.issued = () => next
@@ -274,7 +278,12 @@ class Client {
     const first = this.issued()
     if (rand.next() < 0.6) this.sync.undo()
     else this.sync.redo()
-    for (let id = first + 1; id <= this.issued(); id++) this.replayed.add(id)
+    const step = []
+    for (let id = first + 1; id <= this.issued(); id++) step.push(id)
+    for (const id of step) {
+      this.replayed.add(id)
+      this.steps.set(id, step)
+    }
   }
 
   send() {
@@ -282,6 +291,10 @@ class Client {
     if (!submission) return false
 
     assert.equal(this.pending, null, "eine zweite Änderung ging hinaus, bevor die erste beantwortet war")
+    assert.ok(
+      !this.cut.has(serial(submission.id)),
+      "nach einer Ablehnung ging eine weitere Änderung desselben Schritts hinaus",
+    )
     this.pending = submission
     this.outbox.push(submission)
     if (submission.change.type === "delete") this.replacements.add(submission.change.replacement)
@@ -305,6 +318,8 @@ class Client {
       if (this.pending.change.type === "create") this.lost.add(this.pending.change.item)
       if (this.pending.change.type === "split") this.lost.add(this.pending.change.new_item)
       if (this.pending.change.type === "merge") this.shaken = this.issued()
+      const rejected = serial(this.pending.id)
+      for (const id of this.steps.get(rejected) ?? []) if (id > rejected) this.cut.add(id)
       this.pending = null
       this.sync.rejected(message)
       return
