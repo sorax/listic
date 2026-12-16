@@ -218,6 +218,36 @@ defmodule Listic.OutlineServerTest do
       assert replayed == connect(outline.id, @alice).joined.state
     end
 
+    test "legen zwei Verbindungen auf derselben Revision hinter demselben Vorgänger an, stehen beide Einträge überall in derselben Reihenfolge" do
+      outline = Outlines.create_outline!()
+      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      alice = connect(outline.id, @alice)
+      bob = connect(outline.id, @bob)
+      assert {:joined, _bob} = next_event(alice)
+
+      from_alice = Ecto.UUID.generate()
+      from_bob = Ecto.UUID.generate()
+      submit(alice, "a1", 0, create(from_alice, nil, item.id))
+      submit(bob, "b1", 0, create(from_bob, nil, item.id))
+
+      [via_alice, via_bob] =
+        for connection <- [alice, bob] do
+          Enum.reduce(1..2, connection.joined.state, fn revision, state ->
+            assert {:accepted, %{revision: ^revision, change: change}} = next_event(connection)
+            assert {:ok, state} = Sync.apply_change(state, change)
+            state
+          end)
+        end
+
+      assert via_alice == via_bob
+      assert via_alice == connect(outline.id, @carol).joined.state
+
+      # Die später eingereihte steht direkt hinter dem Vorgänger.
+      [first, second] = Enum.drop(via_alice.children[nil], 1)
+      assert Enum.sort([first, second]) == Enum.sort([from_alice, from_bob])
+      assert hd(via_alice.children[nil]) == item.id
+    end
+
     test "eine ungültige Änderung wird nur dem Absender abgelehnt, die Revision bleibt" do
       outline = Outlines.create_outline!()
       alice = connect(outline.id, @alice)

@@ -33,14 +33,24 @@ defmodule Listic.Outlines.Item do
       accept [:outline_id, :parent_id, :position]
     end
 
+    create :insert do
+      description """
+      Schreibt einen Eintrag, den der Listen-Prozess angelegt hat, mit der ID,
+      die der Absender der Änderung erzeugt hat.
+      """
+
+      accept [:id, :outline_id, :parent_id, :position, :text]
+    end
+
     update :save do
       description "Schreibt den Stand eines Eintrags aus dem Listen-Prozess."
-      accept [:text]
+      accept [:text, :parent_id, :position]
     end
   end
 
   attributes do
-    uuid_primary_key :id
+    # Beschreibbar, weil der Absender eines Anlegens die ID erzeugt.
+    uuid_primary_key :id, writable?: true
 
     attribute :position, :integer do
       description "Platz unter den Geschwistern, ab 0"
