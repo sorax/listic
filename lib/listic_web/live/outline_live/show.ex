@@ -260,7 +260,7 @@ defmodule ListicWeb.OutlineLive.Show do
 
       <div
         id="outline"
-        class="mt-6"
+        class="relative mt-6"
         phx-hook="Outline"
         phx-update="ignore"
         data-outline-id={@outline.id}

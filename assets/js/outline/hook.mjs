@@ -4,10 +4,16 @@
 // DOM. Er enthält keine Fachlogik und erzeugt keine Texte; den Platzhalter
 // des Titels liefert der Server.
 //
-// Mit der LiveView spricht er über drei Ereignisse: `join` tritt bei und
+// Die Cursor und Auswahlen der anderen Verbindungen zeichnet er als
+// Überlagerung über dem Text, farbig und mit Namensschild. Sie stehen nicht
+// im bearbeitbaren Text; das Namensschild ist reines CSS und lässt sich
+// weder markieren noch kopieren.
+//
+// Mit der LiveView spricht er über vier Ereignisse: `join` tritt bei und
 // bekommt den vollen Stand als Antwort, `submit` reicht die nächste
-// Änderung ein, und `stream` bringt den Strom des Listen-Prozesses in
-// seiner Reihenfolge. Diese drei führt `Connection` (`connection.mjs`).
+// Änderung ein, `cursor` meldet den eigenen Cursor, und `stream` bringt den
+// Strom des Listen-Prozesses in seiner Reihenfolge. Diese vier führt
+// `Connection` (`connection.mjs`).
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
@@ -36,6 +42,7 @@ export const Outline = {
     this.structure = null
     // Das Ziel, in dem gerade eine zusammengesetzte Zeicheneingabe läuft.
     this.composing = null
+    this.overlay = createOverlay()
 
     this.handleEvent("stream", (event) => this.receive(event))
     this.listen()
@@ -54,6 +61,7 @@ export const Outline = {
 
   destroyed() {
     document.removeEventListener("selectionchange", this.onSelectionChange)
+    window.removeEventListener("resize", this.onResize)
   },
 
   receive(event) {
@@ -102,11 +110,23 @@ export const Outline = {
       this.insertPlain(target, event.clipboardData.getData("text/plain"))
     })
 
-    this.onSelectionChange = () => {
-      if (this.connection.joined) this.readSelection()
-    }
+    // Verlässt der Fokus Titel und Einträge, ist der eigene Cursor leer.
+    // Wechselt er nur in ein anderes Ziel, meldet die neue Auswahl ihn dort.
+    this.el.addEventListener("focusout", (event) => {
+      if (targetOf(event.relatedTarget) === null) this.selectionChanged()
+    })
 
+    this.onSelectionChange = () => this.selectionChanged()
     document.addEventListener("selectionchange", this.onSelectionChange)
+
+    // Mit der Breite ändern sich die Zeilenumbrüche und damit die Stellen
+    // der fremden Cursor.
+    this.onResize = () => this.drawCursors()
+    window.addEventListener("resize", this.onResize)
+  },
+
+  selectionChanged() {
+    if (this.connection.joined && this.readSelection()) this.submit()
   },
 
   // Fügt Text als einzeiligen Klartext an der Auswahl ein.
@@ -160,24 +180,29 @@ export const Outline = {
     this.submit()
   },
 
-  // Übernimmt die Auswahl im DOM als eigenen Cursor. Während einer
-  // zusammengesetzten Zeicheneingabe kann der Text im Element hinter der
-  // Anzeige zurückliegen; dann rechnet das Sync-Modul den Cursor selbst um.
+  // Übernimmt die Auswahl im DOM als eigenen Cursor und gibt zurück, ob er
+  // sich geändert hat. Während einer zusammengesetzten Zeicheneingabe kann
+  // der Text im Element hinter der Anzeige zurückliegen; dann rechnet das
+  // Sync-Modul den Cursor selbst um.
   readSelection() {
-    if (this.composing !== null) return
+    if (this.composing !== null) return false
 
     const cursor = this.currentCursor()
-    const own = this.sync.cursor()
+    if (sameCursor(cursor, this.sync.cursor())) return false
 
-    if (!sameCursor(cursor, own)) this.sync.select(cursor)
+    this.sync.select(cursor)
+    return true
   },
 
+  // Die Auswahl im Titel oder Eintrag mit dem Fokus, oder `null`, wenn
+  // keiner den Fokus hat.
   currentCursor() {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return null
 
     const target = targetOf(selection.anchorNode)
     if (target === null || targetOf(selection.focusNode) !== target) return null
+    if (targetOf(document.activeElement) !== target) return null
 
     return readCursor(this.elements.get(target), target)
   },
@@ -209,6 +234,36 @@ export const Outline = {
         }
       }
     }
+
+    this.drawCursors()
+  },
+
+  // Zeichnet die Cursor und Auswahlen der anderen Verbindungen in die
+  // Überlagerung, in der Farbe ihres Bearbeiters: die Auswahl hinterlegt,
+  // den Cursor als Strich an ihrem Ende mit dem Namen darüber.
+  drawCursors() {
+    if (!this.connection.joined) return
+
+    const origin = this.el.getBoundingClientRect()
+    const marks = []
+
+    for (const {connection, editor, cursor} of this.sync.others()) {
+      const element = this.elements.get(cursor.target)
+      if (!element) continue
+
+      const start = Math.min(cursor.anchor, cursor.head)
+      const end = Math.max(cursor.anchor, cursor.head)
+
+      if (start !== end) {
+        for (const rect of rangeIn(element, start, end).getClientRects()) {
+          marks.push(selectionMark(rect, origin, connection, editor))
+        }
+      }
+
+      marks.push(caretMark(caretRect(element, cursor.head), origin, connection, editor))
+    }
+
+    this.overlay.replaceChildren(...marks)
   },
 
   // Zeichnet Titel und Baum leer neu, etwa nach einem vollen Stand; die
@@ -228,7 +283,7 @@ export const Outline = {
     ])
     title.dataset.placeholder = this.el.dataset.titlePlaceholder ?? ""
 
-    this.el.replaceChildren(title, this.list(view.items, true))
+    this.el.replaceChildren(title, this.list(view.items, true), this.overlay)
 
     // Den Cursor setzt `render`, sobald der Text im Element steht.
     if (focused !== null) this.elements.get(focused)?.focus()
@@ -324,6 +379,69 @@ function pointAt(element, position) {
   }
 
   return [element, element.childNodes.length]
+}
+
+function rangeIn(element, start, end) {
+  const range = document.createRange()
+  range.setStart(...pointAt(element, start))
+  range.setEnd(...pointAt(element, end))
+  return range
+}
+
+// Die Stelle eines Cursors als Rechteck der Zeile. In einem leeren Element
+// hat eine leere Auswahl kein Rechteck; dann steht der Cursor am Anfang
+// seines Inhalts.
+function caretRect(element, position) {
+  const rect = rangeIn(element, position, position).getClientRects()[0]
+  if (rect && rect.height > 0) return rect
+
+  const box = element.getBoundingClientRect()
+  const style = getComputedStyle(element)
+  const top = box.top + parseFloat(style.paddingTop)
+  const bottom = box.bottom - parseFloat(style.paddingBottom)
+  return {left: box.left + parseFloat(style.paddingLeft), top, height: bottom - top}
+}
+
+function createOverlay() {
+  const overlay = document.createElement("div")
+  overlay.id = "outline-cursors"
+  overlay.className = "pointer-events-none absolute inset-0 select-none"
+  overlay.setAttribute("aria-hidden", "true")
+  return overlay
+}
+
+function selectionMark(rect, origin, connection, editor) {
+  const mark = document.createElement("div")
+  mark.dataset.connection = connection
+  mark.className = "absolute rounded-sm opacity-25"
+  place(mark, rect, origin, rect.width)
+  mark.style.backgroundColor = editor.color
+  return mark
+}
+
+// Der Strich trägt den Namen als CSS-Inhalt eines Pseudo-Elements; so steht
+// er nicht als Text im Dokument.
+function caretMark(rect, origin, connection, editor) {
+  const mark = document.createElement("div")
+  mark.dataset.connection = connection
+  mark.dataset.name = editor.name
+  mark.className = [
+    "absolute -ml-px w-0.5 rounded-full",
+    "before:absolute before:bottom-full before:left-0 before:mb-px",
+    "before:whitespace-nowrap before:rounded-sm before:rounded-bl-none before:bg-inherit",
+    "before:px-1 before:text-[10px] before:font-medium before:leading-4 before:text-white",
+    "before:content-[attr(data-name)]",
+  ].join(" ")
+  place(mark, rect, origin)
+  mark.style.backgroundColor = editor.color
+  return mark
+}
+
+function place(mark, rect, origin, width) {
+  mark.style.left = `${rect.left - origin.left}px`
+  mark.style.top = `${rect.top - origin.top}px`
+  mark.style.height = `${rect.height}px`
+  if (width !== undefined) mark.style.width = `${width}px`
 }
 
 function sameCursor(a, b) {
