@@ -422,6 +422,48 @@ describe("Verlauf", () => {
     assert.equal(sync.undo(), false)
   })
 
+  test("lehnt der Server einen Teil eines Tipp-Schritts ab, nimmt Rückgängig den angenommenen Teil zurück und die älteren Schritte gelten weiter", () => {
+    const {sync, clock} = loaded([{id: "a", text: ""}])
+    sync.edit("a", [{insert: "xyz"}], {target: "a", anchor: 3, head: 3})
+    drain(sync)
+    clock.advance(1001)
+
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.edit("a", [{insert: "a"}], {target: "a", anchor: 1, head: 1})
+    const first = sync.nextSubmission()
+    sync.edit("a", [{retain: 1}, {insert: "b"}], {target: "a", anchor: 2, head: 2})
+    sync.accepted({revision: 2, id: first.id, change: first.change, sender: OWN})
+    sync.rejected({id: sync.nextSubmission().id})
+    assert.deepEqual(texts(sync), ["axyz"])
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["xyz"])
+    assert.deepEqual(drain(sync), [textChange("a", [{delete: 1}])])
+    sync.undo()
+    assert.deepEqual(texts(sync), [""])
+    assert.equal(sync.undo(), false)
+  })
+
+  test("lehnt der Server den ersten Teil eines Tipp-Schritts ab, nimmt Rückgängig den wartenden Teil zurück", () => {
+    const {sync, clock} = loaded([{id: "a", text: ""}])
+    sync.edit("a", [{insert: "xyz"}], {target: "a", anchor: 3, head: 3})
+    drain(sync)
+    clock.advance(1001)
+
+    sync.select({target: "a", anchor: 0, head: 0})
+    sync.edit("a", [{insert: "a"}], {target: "a", anchor: 1, head: 1})
+    const first = sync.nextSubmission()
+    sync.edit("a", [{retain: 1}, {insert: "b"}], {target: "a", anchor: 2, head: 2})
+    sync.rejected({id: first.id})
+    assert.deepEqual(texts(sync), ["bxyz"])
+
+    sync.undo()
+    assert.deepEqual(texts(sync), ["xyz"])
+    sync.undo()
+    assert.deepEqual(texts(sync), [""])
+    assert.equal(sync.undo(), false)
+  })
+
   test("lehnt der Server eine Eingabe ab, in die zwei Tipp-Schritte eingegangen sind, verschwinden beide", () => {
     const {sync, clock} = loaded([{id: "a", text: "Milch"}])
     sync.check({item: "a", value: true})

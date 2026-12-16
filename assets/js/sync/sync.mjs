@@ -64,9 +64,12 @@ export class Sync {
   // nicht.
   #notices = []
   // Der Verlauf: die rückgängig machbaren und die wiederholbaren Schritte,
-  // der jüngste zuletzt. Ein Schritt `{changes}` hält die Änderungen, die
-  // Rückgängig oder Wiederholen der Reihe nach einreicht. Der jüngste ist auf
-  // dem angezeigten Stand formuliert, jeder ältere auf dem Stand, den der
+  // der jüngste zuletzt. Ein Schritt `{changes, owners}` hält die Änderungen,
+  // die Rückgängig oder Wiederholen der Reihe nach einreicht, und je Änderung
+  // die Kennung der wartenden eigenen Änderung, deren Umkehrung sie ist, oder
+  // `null`. Ein Tipp-Schritt, dessen Tippen in mehreren Einreichungen
+  // hinausgeht, hält je Einreichung eine Änderung. Der jüngste Schritt ist
+  // auf dem angezeigten Stand formuliert, jeder ältere auf dem Stand, den der
   // nächstjüngere hinterlässt.
   #undoable = []
   #redoable = []
@@ -134,17 +137,17 @@ export class Sync {
     this.#cursorUnreported = true
 
     const last = this.#queue.at(-1)
-    const mergeable = this.#canMerge(last, change)
-    const step = this.#record(change, target)
 
-    if (mergeable) {
+    if (this.#canMerge(last, change)) {
+      this.#record(change, last.id, target)
       last.change = {
         type: "text",
         edits: [{target, delta: composeDeltas(last.change.edits[0].delta, delta)}],
       }
-      if (step && !last.steps.includes(step)) last.steps.push(step)
     } else {
-      this.#queue.push({id: this.#newId(), change, steps: step ? [step] : []})
+      const id = this.#newId()
+      this.#record(change, id, target)
+      this.#queue.push({id, change})
     }
 
     this.#refresh()
@@ -384,19 +387,21 @@ export class Sync {
   // hinaus. Eine Ablehnung mit einer anderen Kennung, etwa für eine
   // Einreichung, die ein voller Stand verworfen hat, wird ignoriert.
   //
-  // War sie eine gewöhnliche eigene Änderung, verschwindet ihr Schritt aus
-  // dem Verlauf; ältere Schritte bleiben, wie sie sind, weil sie nie gegolten
-  // hat. Jüngere Schritte und die wiederholbaren sind mit ihr formuliert und
-  // werden wie die wartenden Änderungen ohne sie formuliert (`#withdraw`).
-  // Gehört sie zu einem Rückgängig oder Wiederholen, bleibt der Verlauf, wie
-  // er ist.
+  // War sie eine gewöhnliche eigene Änderung, verschwindet ihre Umkehrung
+  // aus dem Verlauf, und ein Schritt, der nur aus ihr bestand, mit ihr. Von
+  // einem Tipp-Schritt, dessen übriges Tippen angenommen ist oder noch
+  // wartet, bleibt dieses Tippen. Ältere Schritte bleiben, wie sie sind, weil
+  // sie nie gegolten hat. Jüngere Schritte und die wiederholbaren sind mit ihr
+  // formuliert und werden wie die wartenden Änderungen ohne sie formuliert
+  // (`#withdraw`). Gehört sie zu einem Rückgängig oder Wiederholen, bleibt
+  // der Verlauf, wie er ist.
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
     const entry = this.#queue.shift()
     this.#inFlight = false
     const inverse = this.#withdraw(entry)
-    if (entry.steps) this.#forget(entry.steps, inverse)
+    this.#forget(entry.id, inverse)
     this.#refresh()
   }
 
@@ -476,10 +481,11 @@ export class Sync {
   }
 
   // Reicht die Änderungen des jüngsten Schritts aus `from` ein und legt
-  // ihre Umkehrung als Schritt auf `to`. Der eigene Cursor steht danach bei
-  // Text an der Stelle der Änderung; sonst wird er an den Änderungen
-  // umgerechnet und rückt, wenn sein Eintrag verschwindet, wie nach eigenem
-  // Löschen nach oben.
+  // ihre Umkehrung als Schritt auf `to`. Aufeinanderfolgende Text-Änderungen,
+  // etwa die eines Tipp-Schritts, gehen als eine hinaus. Der eigene Cursor
+  // steht danach bei Text an der Stelle der Änderung; sonst wird er an den
+  // Änderungen umgerechnet und rückt, wenn sein Eintrag verschwindet, wie
+  // nach eigenem Löschen nach oben.
   #replay(from, to) {
     const step = from.pop()
     if (!step) return false
@@ -487,7 +493,7 @@ export class Sync {
     this.#typing = null
     const counter = []
 
-    for (const change of step.changes) {
+    for (const change of composeTextRuns(step.changes)) {
       const before = this.#display
       const inverse = inverseOf(change, before, this.#newItemId)
       if (inverse) counter.unshift(...inverse)
@@ -501,39 +507,48 @@ export class Sync {
       if (cursor && this.#cursor === null && change.type === "delete") this.#placeAfterDelete(before, change.item)
     }
 
-    if (counter.length > 0) to.push({changes: counter})
+    if (counter.length > 0) to.push({changes: counter, owners: counter.map(() => null)})
     this.#cursorUnreported = true
     return true
   }
 
-  // Legt für eine neue eigene Änderung, formuliert auf dem angezeigten
-  // Stand, einen rückgängig machbaren Schritt an und leert die
-  // wiederholbaren. Ist sie Tippen am Ziel `typing` und setzt das Tippen des
-  // jüngsten Schritts fort, kommt ihre Umkehrung in diesen Schritt. Gilt sie
-  // in der Anzeige nicht, entsteht kein Schritt.
+  // Reiht eine neue eigene Änderung, die kein Tippen ist, als eigene
+  // Einreichung ein und hält sie im Verlauf fest (`#record`).
   #enqueue(change) {
-    const step = this.#record(change)
-    this.#queue.push({id: this.#newId(), change, steps: step ? [step] : []})
+    const id = this.#newId()
+    this.#record(change, id)
+    this.#queue.push({id, change})
   }
 
-  #record(change, typing = null) {
+  // Hält eine neue eigene Änderung, formuliert auf dem angezeigten Stand, im
+  // Verlauf fest und leert die wiederholbaren Schritte. `owner` ist die
+  // Kennung der wartenden Änderung, in die sie eingeht. In der Regel wird
+  // ihre Umkehrung ein neuer rückgängig machbarer Schritt. Ist sie Tippen am
+  // Ziel `typing` und setzt das Tippen des jüngsten Schritts fort, kommt ihre
+  // Umkehrung stattdessen in diesen Schritt: zusammengefasst mit seiner
+  // jüngsten Änderung, wenn diese zur selben Einreichung gehört, sonst als
+  // neue jüngste Änderung. Gilt sie in der Anzeige nicht, entsteht nichts.
+  #record(change, owner, typing = null) {
     this.#redoable = []
 
     const inverse = inverseOf(change, this.#display, this.#newItemId)
     const now = this.#now()
-    const last = this.#typing
     let step = null
 
     if (inverse && typing !== null && this.#continuesTyping(typing, now)) {
-      step = last.step
-      step.changes = [composeText(inverse[0], step.changes[0])]
+      step = this.#typing.step
+      if (step.owners[0] === owner) {
+        step.changes[0] = composeText(inverse[0], step.changes[0])
+      } else {
+        step.changes.unshift(inverse[0])
+        step.owners.unshift(owner)
+      }
     } else if (inverse) {
-      step = {changes: inverse}
+      step = {changes: inverse, owners: inverse.map(() => owner)}
       this.#undoable.push(step)
     }
 
     this.#typing = typing !== null && step ? {step, target: typing, at: now} : null
-    return step
   }
 
   #continuesTyping(target, now) {
@@ -686,23 +701,34 @@ export class Sync {
     return inverse
   }
 
-  // Nimmt die Schritte `steps` einer abgelehnten Änderung aus dem Verlauf.
-  // Die jüngeren rückgängig machbaren Schritte und die wiederholbaren werden
-  // an der Umkehrung `inverse` der Änderung nachgezogen, wie an einer
-  // fremden Änderung; `inverse` ist auf dem bisher angezeigten Stand
-  // formuliert. Steht keiner der Schritte mehr im Verlauf, etwa weil er schon
-  // rückgängig gemacht ist, bleibt alles, wie es ist.
-  #forget(steps, inverse) {
-    const oldest = this.#undoable.findIndex((step) => steps.includes(step))
-    if (oldest === -1) return
+  // Nimmt die Änderungen, die die abgelehnte Änderung mit der Kennung
+  // `owner` umkehren, aus den rückgängig machbaren Schritten; ein Schritt ohne
+  // Änderungen entfällt. Weil sie zuletzt in ihre Einreichung einging, folgen
+  // sie im Verlauf aufeinander. Die Änderungen nach ihnen, auch im selben
+  // Tipp-Schritt, und die wiederholbaren Schritte werden an der Umkehrung
+  // `inverse` der Änderung nachgezogen, wie an einer fremden Änderung;
+  // `inverse` ist auf dem bisher angezeigten Stand formuliert. Die Änderungen
+  // vor ihnen sind auf dem Stand formuliert, den sie hinterlassen, also schon
+  // ohne die abgelehnte. Steht keine solche Änderung mehr im Verlauf, etwa
+  // weil ihr Schritt schon rückgängig gemacht ist, bleibt alles, wie es ist.
+  #forget(owner, inverse) {
+    const owned = (step) => step.owners.includes(owner)
+    if (!this.#undoable.some(owned)) return
 
     if (inverse !== null) {
-      passThroughSteps([inverse], this.#undoable.slice(oldest + 1))
+      passThroughSteps([inverse], this.#undoable, owner)
       passThroughSteps([inverse], this.#redoable)
     }
 
-    this.#undoable = this.#undoable.filter((step) => !steps.includes(step))
-    if (this.#typing && steps.includes(this.#typing.step)) this.#typing = null
+    if (this.#typing && owned(this.#typing.step)) this.#typing = null
+
+    for (const step of this.#undoable.filter(owned)) {
+      const kept = step.owners.map((other) => other !== owner)
+      step.changes = step.changes.filter((_, index) => kept[index])
+      step.owners = step.owners.filter((_, index) => kept[index])
+    }
+
+    this.#undoable = this.#undoable.filter((step) => step.changes.length > 0)
   }
 
   // Die Umkehrung einer abgelehnten eigenen Änderung auf dem bestätigten
@@ -837,20 +863,23 @@ function samePlace(one, other) {
 // `changes` nach, die der Reihe nach auf dem Stand gelten, auf dem der
 // jüngste Schritt formuliert ist; sie gelten dabei als früher eingereiht.
 // Sie gehen vom jüngsten Schritt zum ältesten und innerhalb eines Schritts in
-// der Reihenfolge des Einreichens.
-function passThroughSteps(changes, steps) {
+// der Reihenfolge des Einreichens, mit `until` nur bis vor die erste
+// Änderung, die zu dieser Kennung gehört.
+function passThroughSteps(changes, steps, until = undefined) {
   let current = changes
 
   for (const step of steps.toReversed()) {
-    step.changes = step.changes.map((change) => {
+    for (const [index, change] of step.changes.entries()) {
+      if (until !== undefined && step.owners[index] === until) return
+
       let after = change
       current = current.map((other) => {
         const [otherAfter, changeAfter] = transform(other, after)
         after = changeAfter
         return otherAfter
       })
-      return after
-    })
+      step.changes[index] = after
+    }
   }
 }
 
@@ -880,6 +909,15 @@ function composeText(first, second) {
   const seconds = new Set(second.edits.map(({target}) => target))
 
   return {type: "text", edits: [...first.edits.filter(({target}) => !seconds.has(target)), ...edits]}
+}
+
+// Fasst aufeinanderfolgende Text-Änderungen einer Folge zu einer zusammen.
+function composeTextRuns(changes) {
+  return changes.reduce((runs, change) => {
+    const last = runs.at(-1)
+    if (last?.type === "text" && change.type === "text") return [...runs.slice(0, -1), composeText(last, change)]
+    return [...runs, change]
+  }, [])
 }
 
 // Ob das wartende eigene Verschmelzen `own` von der fremden Änderung
