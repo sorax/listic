@@ -31,6 +31,7 @@ function setup() {
   const joins = () => pushed.filter((push) => push.event === "join")
   const submits = () => pushed.filter((push) => push.event === "submit").map((push) => push.payload)
   const cursors = () => pushed.filter((push) => push.event === "cursor").map((push) => push.payload)
+  const notices = () => pushed.filter((push) => push.event === "notices").map((push) => push.payload)
 
   return {
     sync,
@@ -39,6 +40,7 @@ function setup() {
     joins,
     submits,
     cursors,
+    notices,
     loads: () => loads,
     // Beantwortet das `index`-te Beitreten mit dem Stand `text` des Eintrags
     // `a` und der Revision `revision`.
@@ -250,5 +252,54 @@ describe("Cursor", () => {
     assert.equal(page.connection.receive({type: "left", id: OTHER.connection}), true)
 
     assert.deepEqual(page.sync.others(), [{connection: "c-carol", editor: carol, cursor}])
+  })
+})
+
+describe("Lösch-Hinweise", () => {
+  const deleteA = {
+    type: "accepted",
+    revision: 4,
+    id: "o-4",
+    change: {type: "delete", item: "a", replacement: "00000000-0000-4000-8000-000000000009"},
+    sender: OTHER,
+  }
+
+  test("meldet die vollständige Liste nach jedem Beitreten, auch leer, und nicht davor", () => {
+    const page = setup()
+    page.connection.join()
+    page.connection.submit()
+    assert.deepEqual(page.notices(), [])
+
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.connection.submit()
+    assert.deepEqual(page.notices(), [{notices: []}])
+
+    page.connection.disconnected()
+    page.connection.join()
+    page.reply(1, {revision: 3, text: "Milch"})
+    page.connection.submit()
+    assert.deepEqual(page.notices(), [{notices: []}, {notices: []}])
+  })
+
+  test("meldet die Liste nach jeder Veränderung und sonst nicht", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.sync.select({target: "a", anchor: 2, head: 2})
+    page.connection.submit()
+
+    page.connection.receive(deleteA)
+    page.connection.submit()
+    page.connection.submit()
+
+    assert.deepEqual(page.notices().slice(1), [{notices: [{item: "a", name: "Du", text: "Milch"}]}])
+
+    page.sync.dismiss({item: "a"})
+    page.connection.submit()
+
+    assert.deepEqual(page.notices().slice(1), [
+      {notices: [{item: "a", name: "Du", text: "Milch"}]},
+      {notices: []},
+    ])
   })
 })

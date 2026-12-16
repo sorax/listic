@@ -1,6 +1,8 @@
 // Die Verbindung des Hooks zur LiveView, ohne DOM: Beitreten, Einreichen,
 // Cursor melden und der Strom des Listen-Prozesses. Sie reicht beides an das Sync-Modul
-// und hält dessen Vertrag ein, nach einer Abweichung neu beizutreten.
+// und hält dessen Vertrag ein, nach einer Abweichung neu beizutreten. Dazu
+// meldet sie der LiveView die offenen Lösch-Hinweise des Sync-Moduls, die
+// diese zeichnet.
 //
 // Die LiveView verarbeitet ihr Postfach der Reihe nach. Was vor der Antwort
 // auf ein Beitreten aus dem Strom kommt, hat der Listen-Prozess also vor dem
@@ -19,6 +21,9 @@ export class Connection {
   // Zählt die Beitritte; eine Antwort auf einen früheren gilt nicht mehr.
   #attempt = 0
   #loadedRevision = 0
+  // Die zuletzt gemeldeten Lösch-Hinweise in JSON-Form; `null` nach einem
+  // Beitreten, damit die Liste erneut hinausgeht.
+  #reportedNotices = null
 
   // `push(event, payload, onReply)` schickt ein Ereignis an die LiveView,
   // `loaded()` meldet einen übernommenen vollen Stand, und `report(error)`
@@ -49,6 +54,7 @@ export class Connection {
 
       this.#sync.load(reply)
       this.#loadedRevision = reply.revision
+      this.#reportedNotices = null
       this.#joining = false
       this.#joined = true
       this.#loaded()
@@ -104,14 +110,28 @@ export class Connection {
   }
 
   // Schickt die nächste Einreichung des Sync-Moduls ab, sobald ein Stand
-  // geladen ist, und sonst eine fällige Meldung des eigenen Cursors.
+  // geladen ist, und sonst eine fällige Meldung des eigenen Cursors. Haben
+  // sich die Lösch-Hinweise seit der letzten Meldung geändert oder ist sie
+  // die erste nach einem Beitreten, meldet sie zudem deren vollständige
+  // Liste (`notices`).
   submit() {
     if (!this.#joined) return
+
+    this.#reportNotices()
 
     const submission = this.#sync.nextSubmission()
     if (submission) return this.#push("submit", submission)
 
     const report = this.#sync.nextCursorReport()
     if (report) this.#push("cursor", report)
+  }
+
+  #reportNotices() {
+    const notices = this.#sync.notices()
+    const wire = JSON.stringify(notices)
+    if (wire === this.#reportedNotices) return
+
+    this.#reportedNotices = wire
+    this.#push("notices", {notices})
   }
 }
