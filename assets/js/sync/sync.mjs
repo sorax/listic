@@ -2,9 +2,13 @@
 // Änderungen sofort an, reicht sie einzeln ein und arbeitet fremde
 // Änderungen dazwischen ein.
 //
+// Daneben hält es den eigenen Cursor und die Cursor der anderen
+// Verbindungen. Die anderen stehen im bestätigten Stand und werden mit jeder
+// Änderung umgerechnet, in der Anzeige auch an den wartenden eigenen.
+//
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
-// liefert, schickt er ab, denn der Aufruf markiert die Änderung als
-// unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
+// und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
+// als unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
 // er mit einem erneuten Beitritt einen vollen Stand und übergibt ihn an
 // `load`.
 
@@ -21,6 +25,11 @@ export class Sync {
   #inFlight = false
   #display = null
   #cursor = null
+  // Ob der eigene Cursor sich seit der letzten Meldung geändert haben kann.
+  #cursorUnreported = false
+  #connection = null
+  // Die Bearbeiter der anderen Verbindungen nach Verbindungs-ID.
+  #editors = new Map()
 
   // `newId` erzeugt die Kennung jeder neuen eigenen Änderung.
   constructor({newId = () => globalThis.crypto.randomUUID()} = {}) {
@@ -28,16 +37,21 @@ export class Sync {
   }
 
   // Übernimmt einen vollen Stand in JSON-Form samt Prozess und Revision,
-  // etwa beim Beitreten oder Neuverbinden. Verwirft die Warteschlange,
-  // auch eine Änderung, die gerade unterwegs ist; eine Antwort auf sie
-  // ignoriert `rejected` danach, und eine spätere Annahme zählt `accepted`
-  // als fremde Änderung.
-  load({process, revision, state}) {
+  // etwa beim Beitreten oder Neuverbinden, mit der eigenen Verbindungs-ID
+  // `connection` und allen Verbindungen `connections` (`{id, editor,
+  // cursor}`). Verwirft die Warteschlange, auch eine Änderung, die gerade
+  // unterwegs ist; eine Antwort auf sie ignoriert `rejected` danach, und
+  // eine spätere Annahme zählt `accepted` als fremde Änderung. Die
+  // Verbindung ist neu; ein eigener Cursor wird deshalb erneut gemeldet.
+  load({process, revision, state, connection = null, connections = []}) {
     this.#process = process
     this.#revision = revision
     this.#confirmed = fromWire(state)
     this.#queue = []
     this.#inFlight = false
+    this.#connection = connection
+    this.#editors = new Map(connections.map(({id, editor}) => [id, editor]))
+    this.#cursorUnreported ||= this.#cursor !== null
     this.#refresh()
   }
 
@@ -60,6 +74,7 @@ export class Sync {
 
     if (cursor !== undefined) this.#cursor = cursor
     else if (this.#cursor) this.#cursor = transformCursor(this.#cursor, change)
+    this.#cursorUnreported = true
 
     const last = this.#queue.at(-1)
 
@@ -103,7 +118,10 @@ export class Sync {
   // Setzt den eigenen Cursor `{target, anchor, head}`, gemessen am
   // angezeigten Stand, oder leert ihn mit `null`.
   select(cursor) {
+    if (sameCursor(cursor, this.#cursor)) return
+
     this.#cursor = cursor
+    this.#cursorUnreported = true
     this.#refresh()
   }
 
@@ -122,6 +140,67 @@ export class Sync {
     this.#queue.shift()
     this.#inFlight = false
     this.#refresh()
+  }
+
+  // Gibt die Meldung des eigenen Cursors `{process, revision, cursor}`
+  // zurück, gemessen auf dem bestätigten Stand, oder `null`, wenn er sich
+  // seit der letzten Meldung nicht geändert hat oder eine eigene Änderung
+  // wartet; dann ist der angezeigte Stand keiner, den der Server hatte. So
+  // ersetzt die jüngste Auswahl eine noch nicht gemeldete. Kein reines
+  // Nachsehen: Der Aufrufer muss die Meldung abschicken.
+  nextCursorReport() {
+    if (!this.#cursorUnreported || this.#queue.length > 0) return null
+
+    this.#cursorUnreported = false
+    return {process: this.#process, revision: this.#revision, cursor: this.#cursor}
+  }
+
+  // Übernimmt den Cursor einer anderen Verbindung aus dem Strom, auf die
+  // Revision `revision` nachgezogen; `null` leert ihn. Ein Cursor aus der
+  // Zeit vor dem geladenen Stand gilt nicht mehr, der Stand enthält ihn
+  // schon nachgezogen.
+  cursorMoved({connection, cursor, revision}) {
+    if (revision !== this.#revision || connection === this.#connection) return
+
+    this.#confirmed = withCursor(this.#confirmed, connection, cursor)
+    this.#refresh()
+  }
+
+  // Eine andere Verbindung `{id, editor, cursor}` ist gekommen.
+  joined({connection}) {
+    if (connection.id === this.#connection) return
+
+    this.#editors.set(connection.id, connection.editor)
+    // Ohne Cursor bleibt ein schon bekannter stehen: Ereignisse aus der Zeit
+    // vor dem geladenen Stand können noch nach ihm ankommen.
+    if (connection.cursor) {
+      this.#confirmed = withCursor(this.#confirmed, connection.id, connection.cursor)
+      this.#refresh()
+    }
+  }
+
+  // Eine andere Verbindung ist gegangen; mit ihr geht ihr Cursor.
+  left({id}) {
+    this.#editors.delete(id)
+    this.#confirmed = withCursor(this.#confirmed, id, null)
+    this.#refresh()
+  }
+
+  // Die Cursor der anderen Verbindungen im angezeigten Stand, als
+  // `{connection, editor, cursor}`. Jede Verbindung hat ihren eigenen; ein
+  // Cursor, dessen Ziel die Anzeige nicht zeigt, fehlt.
+  others() {
+    const others = []
+
+    for (const [connection, cursor] of Object.entries(this.#display.cursors)) {
+      const editor = this.#editors.get(connection)
+      if (connection === this.#connection || !editor) continue
+
+      const fitted = fitCursor(this.#display, cursor)
+      if (fitted) others.push({connection, editor, cursor: fitted})
+    }
+
+    return others
   }
 
   // Gibt die nächste Einreichung `{id, process, revision, change}` zurück,
@@ -194,7 +273,19 @@ export class Sync {
   }
 }
 
-// Hält den eigenen Cursor im angezeigten Stand: Gibt es sein Ziel dort nicht
+function withCursor(state, connection, cursor) {
+  const cursors = {...state.cursors}
+  if (cursor) cursors[connection] = {target: cursor.target, anchor: cursor.anchor, head: cursor.head}
+  else delete cursors[connection]
+  return {...state, cursors}
+}
+
+function sameCursor(a, b) {
+  if (a === null || b === null) return a === b
+  return a.target === b.target && a.anchor === b.anchor && a.head === b.head
+}
+
+// Hält einen Cursor im angezeigten Stand: Gibt es sein Ziel dort nicht
 // oder gilt es als gelöscht, ist er leer; Positionen hinter dem Textende
 // rücken ans Ende. Das betrifft den Fall, dass eine eigene Änderung
 // zurückspringt oder ein voller Stand die Warteschlange verwirft.

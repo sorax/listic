@@ -392,3 +392,193 @@ describe("Strom", () => {
     assert.deepEqual(texts(sync), ["xMilch"])
   })
 })
+
+describe("eigenen Cursor melden", () => {
+  const at = (target, position) => ({target, anchor: position, head: position})
+
+  test("meldet die eigene Auswahl mit Prozess-Kennung und Revision, wenn nichts wartet", () => {
+    const sync = loaded([{id: "a", text: "Milch"}], {revision: 4})
+
+    sync.select({target: "a", anchor: 1, head: 3})
+
+    assert.deepEqual(sync.nextCursorReport(), {
+      process: PROCESS,
+      revision: 4,
+      cursor: {target: "a", anchor: 1, head: 3},
+    })
+    assert.equal(sync.nextCursorReport(), null)
+  })
+
+  test("meldet einen leeren Cursor, wenn die Auswahl kein Ziel mehr hat", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 2))
+    sync.nextCursorReport()
+
+    sync.select(null)
+
+    assert.deepEqual(sync.nextCursorReport(), {process: PROCESS, revision: 0, cursor: null})
+  })
+
+  test("meldet eine unveränderte Auswahl nicht noch einmal", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 2))
+    sync.nextCursorReport()
+
+    sync.select(at("a", 2))
+
+    assert.equal(sync.nextCursorReport(), null)
+  })
+
+  test("meldet nichts, solange eine eigene Änderung auf Antwort wartet, und danach nur die jüngste Auswahl", () => {
+    const sync = loaded([{id: "a", text: "Milch"}], {revision: 2})
+    sync.edit("a", [{retain: 5}, {insert: "!"}], at("a", 6))
+    const submission = sync.nextSubmission()
+
+    sync.select(at("a", 1))
+    assert.equal(sync.nextCursorReport(), null)
+    sync.select({target: "a", anchor: 0, head: 6})
+    assert.equal(sync.nextCursorReport(), null)
+
+    sync.accepted({revision: 3, id: submission.id, change: submission.change, sender: OWN})
+
+    assert.deepEqual(sync.nextCursorReport(), {
+      process: PROCESS,
+      revision: 3,
+      cursor: {target: "a", anchor: 0, head: 6},
+    })
+    assert.equal(sync.nextCursorReport(), null)
+  })
+
+  test("meldet den Cursor nach eigenem Tippen, sobald die Änderung angenommen ist", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 5))
+    sync.nextCursorReport()
+
+    sync.edit("a", [{retain: 5}, {insert: "!"}], at("a", 6))
+    assert.equal(sync.nextCursorReport(), null)
+    const submission = sync.nextSubmission()
+    sync.accepted({revision: 1, id: submission.id, change: submission.change, sender: OWN})
+
+    assert.deepEqual(sync.nextCursorReport(), {process: PROCESS, revision: 1, cursor: at("a", 6)})
+  })
+
+  test("meldet nach einer Ablehnung den Cursor im Text, der danach angezeigt wird", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.edit("a", [{retain: 5}, {insert: "!!!"}], at("a", 8))
+
+    sync.rejected({id: sync.nextSubmission().id, reason: "deleted_item"})
+
+    assert.deepEqual(sync.nextCursorReport(), {process: PROCESS, revision: 0, cursor: at("a", 5)})
+  })
+
+  test("meldet den Cursor nach einem vollen Stand erneut, weil die Verbindung neu ist", () => {
+    const sync = loaded([{id: "a", text: "Milch"}])
+    sync.select(at("a", 2))
+    sync.nextCursorReport()
+
+    sync.load({process: "p2", revision: 9, state: {title: "", items: [{id: "a", text: "Milch"}]}})
+
+    assert.deepEqual(sync.nextCursorReport(), {process: "p2", revision: 9, cursor: at("a", 2)})
+  })
+})
+
+describe("fremde Cursor", () => {
+  const ALICE = {id: "e-alice", name: "Alice", color: "#dc2626"}
+  const BOB = {id: "e-bob", name: "Bob", color: "#2563eb"}
+
+  function joined(items, {revision = 0, cursors = {}} = {}) {
+    const sync = new Sync({newId: sequentialIds()})
+    sync.load({
+      process: PROCESS,
+      revision,
+      connection: "c-own",
+      connections: [
+        {id: "c-own", editor: OWN.editor, cursor: null},
+        {id: "c-alice", editor: ALICE, cursor: cursors["c-alice"] ?? null},
+        {id: "c-bob", editor: BOB, cursor: cursors["c-bob"] ?? null},
+      ],
+      state: {title: "", items, cursors},
+    })
+    return sync
+  }
+
+  test("nennt die Cursor der anderen Verbindungen aus dem Beitreten, samt Bearbeiter, ohne den eigenen", () => {
+    const sync = joined([{id: "a", text: "Milch"}], {
+      cursors: {"c-alice": {target: "a", anchor: 1, head: 3}, "c-own": {target: "a", anchor: 0, head: 0}},
+    })
+
+    assert.deepEqual(sync.others(), [
+      {connection: "c-alice", editor: ALICE, cursor: {target: "a", anchor: 1, head: 3}},
+    ])
+  })
+
+  test("übernimmt gemeldete Cursor aus dem Strom und leert sie mit einem leeren", () => {
+    const sync = joined([{id: "a", text: "Milch"}])
+
+    sync.cursorMoved({connection: "c-bob", cursor: {target: "title", anchor: 0, head: 0}, revision: 0})
+    assert.deepEqual(sync.others(), [
+      {connection: "c-bob", editor: BOB, cursor: {target: "title", anchor: 0, head: 0}},
+    ])
+
+    sync.cursorMoved({connection: "c-bob", cursor: null, revision: 0})
+    assert.deepEqual(sync.others(), [])
+  })
+
+  test("rechnet fremde Cursor bei fremden Änderungen mit um", () => {
+    const sync = joined([{id: "a", text: "Milch"}], {cursors: {"c-alice": {target: "a", anchor: 2, head: 2}}})
+
+    sync.accepted({revision: 1, id: "o1", change: textChange("a", [{insert: "Kuh"}]), sender: OTHER})
+
+    assert.deepEqual(sync.others()[0].cursor, {target: "a", anchor: 5, head: 5})
+  })
+
+  test("ein fremder Cursor bleibt an seinem Text, wenn man selbst davor tippt, auch solange die Änderung wartet", () => {
+    const sync = joined([{id: "a", text: "Milch"}], {cursors: {"c-alice": {target: "a", anchor: 2, head: 2}}})
+
+    sync.edit("a", [{insert: "Kuh"}], {target: "a", anchor: 3, head: 3})
+    assert.deepEqual(sync.others()[0].cursor, {target: "a", anchor: 5, head: 5})
+
+    const submission = sync.nextSubmission()
+    sync.accepted({revision: 1, id: submission.id, change: submission.change, sender: OWN})
+    assert.deepEqual(sync.others()[0].cursor, {target: "a", anchor: 5, head: 5})
+  })
+
+  test("ein Cursor, der vor dem geladenen Stand gemessen wurde, gilt nicht; der Stand enthält ihn schon nachgezogen", () => {
+    const sync = joined([{id: "a", text: "KuhMilch"}], {
+      revision: 3,
+      cursors: {"c-alice": {target: "a", anchor: 5, head: 5}},
+    })
+
+    sync.cursorMoved({connection: "c-alice", cursor: {target: "a", anchor: 2, head: 2}, revision: 2})
+
+    assert.deepEqual(sync.others()[0].cursor, {target: "a", anchor: 5, head: 5})
+  })
+
+  test("eine Verbindung, die kommt, erscheint mit ihrem Cursor; eine, die geht, verschwindet samt Cursor", () => {
+    const sync = joined([{id: "a", text: "Milch"}], {cursors: {"c-alice": {target: "a", anchor: 2, head: 2}}})
+    const CAROL = {id: "e-carol", name: "Carol", color: "#16a34a"}
+
+    sync.joined({connection: {id: "c-carol", editor: CAROL, cursor: null}})
+    sync.cursorMoved({connection: "c-carol", cursor: {target: "a", anchor: 0, head: 5}, revision: 0})
+    sync.left({id: "c-alice"})
+
+    assert.deepEqual(sync.others(), [
+      {connection: "c-carol", editor: CAROL, cursor: {target: "a", anchor: 0, head: 5}},
+    ])
+  })
+
+  test("ein zweites Fenster desselben Bearbeiters hat seinen eigenen Cursor", () => {
+    const sync = joined([{id: "a", text: "Milch"}], {cursors: {"c-alice": {target: "a", anchor: 2, head: 2}}})
+
+    sync.joined({connection: {id: "c-alice-2", editor: ALICE, cursor: null}})
+    sync.cursorMoved({connection: "c-alice-2", cursor: {target: "title", anchor: 0, head: 0}, revision: 0})
+
+    assert.deepEqual(
+      sync.others().map(({connection, cursor}) => [connection, cursor.target]),
+      [
+        ["c-alice", "a"],
+        ["c-alice-2", "title"],
+      ],
+    )
+  })
+})
