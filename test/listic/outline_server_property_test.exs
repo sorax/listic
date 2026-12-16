@@ -75,9 +75,12 @@ defmodule Listic.OutlineServerPropertyTest do
         Enum.reduce(rounds, %{0 => initial}, fn round, states ->
           revision = map_size(states) - 1
 
-          # In jeder Runde reicht jede beteiligte Verbindung eine Änderung ein
-          # und meldet danach wahlweise ihren Cursor, alle gleichzeitig; die
-          # Reihenfolge legt der Listen-Prozess fest.
+          # In jeder Runde reicht jede beteiligte Verbindung eine Änderung
+          # gegen eine Revision vom Rundenanfang oder davor ein, meldet danach
+          # wahlweise ihren Cursor und wartet auf die Antwort zu ihrer
+          # Einreichung, bevor die nächste einreicht. Die Reihenfolge legt
+          # also der Test fest; geübt wird das Nachziehen an veralteten
+          # Revisionen, nicht eine zufällige Ankunftsreihenfolge.
           submissions =
             round
             |> Enum.zip(connections)
