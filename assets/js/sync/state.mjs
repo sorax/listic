@@ -94,6 +94,19 @@ export function putChecked(state, id, value) {
   return {...state, items}
 }
 
+// Setzt die Angabe, ob der Eintrag `id`, den es geben muss, selbst gelöscht
+// wurde.
+export function putDeleted(state, id, value) {
+  const items = new Map(state.items)
+  items.set(id, {...items.get(id), deleted: value})
+  return {...state, items}
+}
+
+// Ob die Liste mindestens einen sichtbaren, also nicht gelöschten Eintrag hat.
+export function anyVisible(state) {
+  return state.children.get(null).some((id) => !state.items.get(id).deleted)
+}
+
 // Fügt einen leeren Eintrag `id` unter `parent` ein (`null` für die oberste
 // Ebene): direkt hinter `after`, ohne Vorgänger (`null`) als ersten. Der
 // Vorgänger muss ein Unter-Eintrag von `parent` sein.
@@ -142,4 +155,28 @@ export function selfAndAncestors(state, id) {
 export function isDeleted(state, id) {
   const item = state.items.get(id)
   return item.deleted || (item.parent !== null && isDeleted(state, item.parent))
+}
+
+// Der sichtbare Eintrag direkt über dem sichtbaren Eintrag `id` in der
+// Reihenfolge der Anzeige: der letzte sichtbare Eintrag im Zweig des
+// sichtbaren Geschwisters davor, ohne solches das Elternteil, auf oberster
+// Ebene ohne Vorgänger `null`.
+export function itemAbove(state, id) {
+  const {parent} = state.items.get(id)
+  const siblings = state.children.get(parent)
+  const previous = siblings
+    .slice(0, siblings.indexOf(id))
+    .findLast((sibling) => !state.items.get(sibling).deleted)
+
+  return previous === undefined ? parent : lastInBranch(state, previous)
+}
+
+// Der erste sichtbare Eintrag der Liste oder `null`.
+export function firstVisible(state) {
+  return state.children.get(null).find((id) => !state.items.get(id).deleted) ?? null
+}
+
+function lastInBranch(state, id) {
+  const last = (state.children.get(id) ?? []).findLast((child) => !state.items.get(child).deleted)
+  return last === undefined ? id : lastInBranch(state, last)
 }

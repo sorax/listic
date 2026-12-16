@@ -12,9 +12,9 @@
 // er mit einem erneuten Beitritt einen vollen Stand und übergibt ihn an
 // `load`.
 
-import {applyChange, transform, transformCursor, wellFormed} from "./core.mjs"
-import {TITLE, fromWire, isDeleted, textOf, toWire} from "./state.mjs"
-import {composeDeltas} from "./text.mjs"
+import {applyChange, applyTextToDeleted, transform, transformCursor, wellFormed} from "./core.mjs"
+import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
+import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
 
 export class Sync {
   #newId
@@ -79,7 +79,7 @@ export class Sync {
     if (!wellFormed(change)) throw new TypeError("Text-Änderung ist fehlerhaft aufgebaut")
 
     if (cursor !== undefined) this.#cursor = cursor
-    else if (this.#cursor) this.#cursor = transformCursor(this.#cursor, change)
+    else if (this.#cursor) this.#cursor = transformCursor(this.#cursor, change, this.#display)
     this.#cursorUnreported = true
 
     const last = this.#queue.at(-1)
@@ -145,6 +145,34 @@ export class Sync {
     this.#refresh()
   }
 
+  // Löscht den Eintrag `item` samt allem darunter, gemessen am angezeigten
+  // Stand. Bliebe kein sichtbarer Eintrag, entsteht ein leerer Ersatz-Eintrag
+  // mit frischer ID. Der eigene Cursor steht danach am Ende des sichtbaren
+  // Eintrags über dem gelöschten, ohne solchen am Anfang des ersten Eintrags.
+  // Wirft einen `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie
+  // bei `edit` entscheidet allein der Server, ob das Löschen gilt.
+  delete({item}) {
+    const change = {type: "delete", item, replacement: this.#newItemId()}
+    if (!wellFormed(change)) throw new TypeError("Löschen ist fehlerhaft aufgebaut")
+
+    const before = this.#display
+    this.#queue.push({id: this.#newId(), change})
+    this.#refresh()
+    this.#placeAfterDelete(before, item)
+  }
+
+  // Stellt den gelöschten Eintrag `item` samt allem darunter an seinem
+  // alten Platz wieder her. Der eigene Cursor bleibt, wo er ist. Wirft einen
+  // `TypeError`, wenn die Änderung fehlerhaft aufgebaut ist. Wie bei `edit`
+  // entscheidet allein der Server, ob das Wiederherstellen gilt.
+  restore({item}) {
+    const change = {type: "restore", item}
+    if (!wellFormed(change)) throw new TypeError("Wiederherstellen ist fehlerhaft aufgebaut")
+
+    this.#queue.push({id: this.#newId(), change})
+    this.#refresh()
+  }
+
   // Verarbeitet eine angenommene Änderung aus dem Strom, eigene wie
   // fremde. Steht `id` vorn in der Warteschlange, ist es die eigene, die
   // unterwegs war; jede andere gilt als fremd und wird durch die
@@ -159,15 +187,25 @@ export class Sync {
     this.#confirmed = this.#applyConfirmed(change)
     this.#revision = revision
 
+    // Löscht die fremde Änderung den Zweig mit dem eigenen Cursor, rückt
+    // dieser wie nach eigenem Löschen nach oben.
+    const before = this.#display
+    let deleted = null
+
     if (this.#queue[0]?.id === id) {
       this.#queue.shift()
       this.#inFlight = false
     } else {
       const after = this.#passThroughQueue(change)
-      if (this.#cursor) this.#cursor = transformCursor(this.#cursor, after)
+
+      if (this.#cursor) {
+        this.#cursor = transformCursor(this.#cursor, after, before)
+        if (this.#cursor === null) deleted = after.item
+      }
     }
 
     this.#refresh()
+    if (deleted !== null) this.#placeAfterDelete(before, deleted)
   }
 
   // Setzt den eigenen Cursor `{target, anchor, head}`, gemessen am
@@ -192,8 +230,9 @@ export class Sync {
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
-    this.#queue.shift()
+    const {change} = this.#queue.shift()
     this.#inFlight = false
+    this.#withdraw(change)
     this.#refresh()
   }
 
@@ -272,6 +311,24 @@ export class Sync {
     return {id, process: this.#process, revision: this.#revision, change}
   }
 
+  // Setzt den eigenen Cursor nach dem Löschen des Eintrags `item`, der im
+  // angezeigten Stand `before` noch sichtbar war: ans Ende des sichtbaren
+  // Eintrags darüber oder, wenn es keinen gibt oder er nicht mehr angezeigt
+  // wird, an den Anfang des ersten Eintrags.
+  #placeAfterDelete(before, item) {
+    const above = itemAbove(before, item)
+    const text = above === null ? undefined : textOf(this.#display, above)
+    const first = firstVisible(this.#display)
+
+    if (text !== undefined && !isDeleted(this.#display, above)) {
+      this.#cursor = {target: above, anchor: text.length, head: text.length}
+    } else {
+      this.#cursor = first === null ? null : {target: first, anchor: 0, head: 0}
+    }
+
+    this.#cursorUnreported = true
+  }
+
   // Eine neue Text-Änderung wird mit der letzten wartenden zusammengefasst,
   // wenn diese noch nicht unterwegs ist, nur dasselbe Ziel ändert und beide
   // in der Anzeige gelten. Sonst könnte eine ungültige Eingabe gültiges
@@ -309,6 +366,37 @@ export class Sync {
     return current
   }
 
+  // Nimmt eine abgelehnte eigene Text-Änderung aus der Formulierung der
+  // übrigen wartenden: Jede wartende ist auf dem Stand formuliert, den die
+  // Änderungen vor ihr hinterlassen, also womöglich mit der abgelehnten. Sie
+  // werden deshalb der Reihe nach an deren Umkehrung nachgezogen. Das
+  // betrifft Tippen, das galt, als es eingegeben wurde, und erst abgelehnt
+  // wird, weil jemand sein Ziel inzwischen gelöscht hat; wird das Ziel danach
+  // wiederhergestellt, gilt das spätere Tippen ohne das abgelehnte. Text, der
+  // zu der Änderung nicht passt, etwa eine abgelehnte Eingabe mit
+  // Zeilenumbruch, galt nie; dann bleibt alles, wie es ist.
+  #withdraw(change) {
+    if (change.type !== "text") return
+
+    const edits = []
+
+    for (const {target, delta} of change.edits) {
+      const text = textOf(this.#confirmed, target)
+      if (text === undefined || !applyDelta(text, delta).ok) return
+      edits.push({target, delta: invertDelta(delta, text)})
+    }
+
+    let inverse = {type: "text", edits}
+
+    // Wie in `#passThroughQueue` geht die Umkehrung an einer wartenden
+    // Änderung, die die Anzeige überspringt, unverändert vorbei.
+    for (const entry of this.#queue) {
+      const [inverseAfter, entryAfter] = transform(inverse, entry.change)
+      entry.change = entryAfter
+      if (entry.applies) inverse = inverseAfter
+    }
+  }
+
   // Der Server hat die Änderung auf genau diesem Stand angenommen; gilt sie
   // hier nicht, weicht der bestätigte Stand von seinem ab.
   #applyConfirmed(change) {
@@ -317,9 +405,17 @@ export class Sync {
     return result.state
   }
 
+  // Tippen an einem Eintrag, den jemand inzwischen gelöscht hat, ändert in
+  // der Anzeige dessen verborgenen Text. So bleibt jede wartende Änderung auf
+  // dem Stand formuliert, den die Anzeige vor ihr zeigt, auch wenn der
+  // Eintrag danach wiederhergestellt oder das Tippen abgelehnt wird.
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
-      const result = applyChange(state, entry.change)
+      let result = applyChange(state, entry.change)
+      if (!result.ok && result.error === "deleted_item" && entry.change.type === "text") {
+        result = applyTextToDeleted(state, entry.change)
+      }
+
       entry.applies = result.ok
       return result.ok ? result.state : state
     }, this.#confirmed)

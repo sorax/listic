@@ -7,8 +7,17 @@ defmodule Listic.OutlineStore do
   über `load/1` und schreibt über `save/4`.
 
   Geschrieben wird je Eintrag, was `item_record/3` von ihm festhält: Text,
-  abgehakt, Elternteil und Platz unter den Geschwistern. Änderungen an anderen Angaben
-  eines Eintrags ergänzen dort ihr Feld.
+  abgehakt, Elternteil, Platz unter den Geschwistern und ob er selbst
+  gelöscht wurde. Änderungen an anderen Angaben eines Eintrags ergänzen dort
+  ihr Feld.
+
+  Die Datenbank hält statt „gelöscht“ den Löschzeitpunkt. Wird ein Eintrag
+  gelöscht, schreibt der Listen-Prozess den Zeitpunkt der letzten Änderung
+  als Löschzeitpunkt; wird er wiederhergestellt, nimmt er ihn zurück. Ein
+  Eintrag, der gelöscht bleibt, behält seinen Löschzeitpunkt. Beim Laden
+  entfernt `load/1` endgültig alle Einträge, die vor mehr als 30 Tagen
+  gelöscht wurden, samt allem darunter, und rückt ihre Geschwister lückenlos
+  nach.
   """
 
   require Ash.Query
@@ -17,8 +26,16 @@ defmodule Listic.OutlineStore do
   alias Listic.Outlines.Item
   alias Listic.Sync.State
 
+  # Wie lange ein gelöschter Eintrag wiederherstellbar bleibt.
+  @retention_days 30
+
   @doc """
   Lädt den Stand einer Liste samt gelöschter Einträge.
+
+  Vorher entfernt es endgültig alle Einträge der Liste, deren Löschzeitpunkt
+  mehr als 30 Tage zurückliegt, samt allem darunter, und schreibt in derselben
+  Transaktion die Plätze der übrigen Einträge lückenlos neu, damit die
+  Datenbank die Plätze des geladenen Stands hält.
 
   Eine unbekannte oder ungültige Listen-ID ergibt `{:error, :not_found}`;
   andere Fehler werden ausgelöst.
@@ -26,15 +43,85 @@ defmodule Listic.OutlineStore do
   @spec load(String.t()) :: {:ok, State.t()} | {:error, :not_found}
   def load(outline_id) do
     case Outlines.get_outline(outline_id, load: [:items]) do
-      {:ok, outline} -> {:ok, to_state(outline)}
+      {:ok, outline} -> {:ok, to_state(outline.title, purge_expired(outline.items))}
       {:error, %Ash.Error.Invalid{}} -> {:error, :not_found}
       {:error, error} -> raise error
     end
   end
 
-  defp to_state(outline) do
+  # Entfernt die abgelaufenen Einträge samt allem darunter in einem einzigen
+  # DELETE, damit kein Unter-Eintrag zwischendurch an einem fehlenden
+  # Elternteil hängt, und rückt in derselben Transaktion die übrigen
+  # Geschwister lückenlos auf ihre Plätze ab 0. Gibt die übrigen Einträge mit
+  # ihren neuen Plätzen zurück.
+  #
+  # Der geladene Stand dient dem Listen-Prozess als zuletzt geschriebener;
+  # `save/4` schreibt nur, was sich ihm gegenüber geändert hat. Stünden in der
+  # Datenbank andere Plätze als im Stand, entstünden beim nächsten Speichern
+  # doppelte Plätze unter denselben Geschwistern.
+  defp purge_expired(items) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@retention_days, :day)
+
+    expired =
+      for item <- items,
+          item.deleted_at != nil and DateTime.before?(item.deleted_at, cutoff),
+          into: MapSet.new(),
+          do: item.id
+
+    removed = with_descendants(items, expired)
+    placed = items |> Enum.reject(&MapSet.member?(removed, &1.id)) |> close_gaps()
+    moved = for {item, position} <- placed, item.position != position, do: {item, position}
+
+    if MapSet.size(removed) > 0 or moved != [] do
+      purge(MapSet.to_list(removed), moved)
+    end
+
+    Enum.map(placed, fn {item, position} -> %{item | position: position} end)
+  end
+
+  defp purge(removed_ids, moved) do
+    result =
+      Ash.transact(Item, fn ->
+        if removed_ids != [] do
+          Item
+          |> Ash.Query.filter(id in ^removed_ids)
+          |> Ash.bulk_destroy!(:purge, %{}, strategy: :atomic)
+        end
+
+        for {item, position} <- moved, do: Ash.update!(item, %{position: position}, action: :save)
+      end)
+
+    case result do
+      {:ok, _items} -> :ok
+      {:error, error} -> raise error
+    end
+  end
+
+  # Jeder Eintrag mit seinem Platz unter den Geschwistern, wenn sie in ihrer
+  # Reihenfolge lückenlos ab 0 zählen.
+  defp close_gaps(items) do
+    items
+    |> Enum.group_by(& &1.parent_id)
+    |> Enum.flat_map(fn {_parent, siblings} ->
+      siblings |> Enum.sort_by(& &1.position) |> Enum.with_index()
+    end)
+  end
+
+  defp with_descendants(items, ids) do
+    children = Enum.group_by(items, & &1.parent_id, & &1.id)
+    collect(MapSet.to_list(ids), children, ids)
+  end
+
+  defp collect([], _children, found), do: found
+
+  defp collect([id | rest], children, found) do
+    below = Map.get(children, id, [])
+    collect(below ++ rest, children, MapSet.union(found, MapSet.new(below)))
+  end
+
+  defp to_state(title, items) do
     items =
-      outline.items
+      items
       |> Enum.sort_by(& &1.position)
       |> Enum.map(
         &%{
@@ -46,7 +133,7 @@ defmodule Listic.OutlineStore do
         }
       )
 
-    State.new(outline.title, items)
+    State.new(title, items)
   end
 
   @doc """
@@ -79,16 +166,23 @@ defmodule Listic.OutlineStore do
     old_positions = positions(written)
 
     new_items =
-      for id <- tree_order(state, nil),
-          not Map.has_key?(written.items, id),
-          do: Map.put(item_record(state, new_positions, id), :id, id)
+      for id <- tree_order(state, nil), not Map.has_key?(written.items, id) do
+        record = item_record(state, new_positions, id)
+        record |> to_row(deleted_at(record, changed_at)) |> Map.put(:id, id)
+      end
 
     items =
       for {id, _item} <- state.items,
           Map.has_key?(written.items, id),
           (record = item_record(state, new_positions, id)) !=
-            item_record(written, old_positions, id),
-          do: Map.put(record, :id, id)
+            (old = item_record(written, old_positions, id)) do
+        row =
+          if record.deleted == old.deleted,
+            do: to_row(record),
+            else: to_row(record, deleted_at(record, changed_at))
+
+        Map.put(row, :id, id)
+      end
 
     with {:ok, outline} <- Outlines.get_outline(outline_id),
          {:ok, _outline} <-
@@ -124,7 +218,16 @@ defmodule Listic.OutlineStore do
       text: item.text,
       checked: item.checked,
       parent_id: item.parent,
-      position: Map.fetch!(positions, id)
+      position: Map.fetch!(positions, id),
+      deleted: item.deleted
     }
   end
+
+  # Die Zeile, die geschrieben wird: ohne Löschzeitpunkt, wenn er bleibt, wie
+  # er ist, sonst mit dem neuen, `nil` für keinen.
+  defp to_row(record), do: Map.delete(record, :deleted)
+  defp to_row(record, deleted_at), do: record |> to_row() |> Map.put(:deleted_at, deleted_at)
+
+  defp deleted_at(%{deleted: true}, changed_at), do: changed_at
+  defp deleted_at(%{deleted: false}, _changed_at), do: nil
 end

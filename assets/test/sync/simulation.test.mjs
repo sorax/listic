@@ -1,7 +1,8 @@
 // Zufallssimulation: mehrere Sync-Module und ein Server-Modell aus denselben
 // zwei Funktionen, anwenden und nachziehen. Eingaben (Tippen, Anlegen,
-// Verschieben, auch ungültiges, und Abhaken), Einreichungen, Verarbeitung beim Server und
-// Zustellungen sind zufällig verzahnt; der Zufall hat einen festen Startwert
+// Verschieben, auch ungültiges, Abhaken, Löschen und Wiederherstellen, auch
+// ungültiges), Einreichungen, Verarbeitung beim Server und Zustellungen sind
+// zufällig verzahnt; der Zufall hat einen festen Startwert
 // und kommt ohne weiteres Paket aus. Am Ende zeigt jedes Modul denselben
 // Stand wie das Server-Modell, der Nachweis aus ADR 0001.
 //
@@ -13,13 +14,17 @@
 // einem eigenen Eintrag steht, dessen Anlegen abgelehnt wurde; dasselbe gilt
 // für Abhaken. Anlegen und Verschieben dürfen scheitern, wenn eine andere
 // Verschiebung ihren Platz verändert hat oder sie einen Kreis schließen
-// würden.
+// würden. Jede Änderung darf scheitern, wenn ein Eintrag, den sie nennt, beim
+// Server gerade als gelöscht gilt, oder wenn er ein Ersatz-Eintrag des
+// eigenen Löschens ist, den der Server nicht angelegt hat; Wiederherstellen
+// auch, wenn der Eintrag dort nicht selbst gelöscht ist. Nach jeder
+// angenommenen Änderung hat der Server mindestens einen sichtbaren Eintrag.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
 import {applyChange, transform} from "../../js/sync/core.mjs"
-import {TITLE, fromWire, isDeleted, textOf, toWire} from "../../js/sync/state.mjs"
+import {TITLE, anyVisible, fromWire, isDeleted, textOf, toWire} from "../../js/sync/state.mjs"
 import {Sync} from "../../js/sync/sync.mjs"
 
 const PROCESS = "sim"
@@ -79,11 +84,13 @@ class Server {
     const rebased = later.reduce((current, accepted) => transform(accepted, current)[1], change)
     const result = applyChange(this.state, rebased)
 
+    // Den Stand beim Ablehnen trägt die Nachricht nur für die Prüfung mit.
     if (!result.ok) {
-      this.streams[connection].push({type: "rejected", id, reason: result.error})
+      this.streams[connection].push({type: "rejected", id, reason: result.error, serverState: this.state})
       return
     }
 
+    assert.ok(anyVisible(result.state), "nach einer angenommenen Änderung ist kein Eintrag sichtbar")
     this.state = result.state
     this.history.push(rebased)
 
@@ -98,8 +105,10 @@ class Client {
     this.connection = server.join()
     this.outbox = []
     this.pending = null
-    // Die eigenen neuen Einträge, deren Anlegen der Server abgelehnt hat.
+    // Die eigenen neuen Einträge, deren Anlegen der Server abgelehnt hat,
+    // und die Ersatz-IDs der eigenen Löschen.
     this.lost = new Set()
+    this.replacements = new Set()
 
     let next = 0
     let nextItem = 0
@@ -173,6 +182,21 @@ class Client {
     this.sync.check({item, value: !view.items.get(item).checked})
   }
 
+  // Ein Löschen wie aus dem Hook: ein sichtbarer Eintrag samt allem darunter.
+  remove(rand) {
+    const view = fromWire(this.sync.view())
+    this.sync.delete({item: rand.pick(visibleItems(view))})
+  }
+
+  // Ein Wiederherstellen: meist ein selbst gelöschter Eintrag, auch einer
+  // unter einem gelöschten, selten ein beliebiger.
+  restore(rand) {
+    const view = fromWire(this.sync.view())
+    const deleted = [...view.items.keys()].filter((id) => view.items.get(id).deleted)
+    const candidates = deleted.length > 0 && rand.next() < 0.9 ? deleted : [...view.items.keys()]
+    this.sync.restore({item: rand.pick(candidates)})
+  }
+
   send() {
     const submission = this.sync.nextSubmission()
     if (!submission) return false
@@ -180,6 +204,7 @@ class Client {
     assert.equal(this.pending, null, "eine zweite Änderung ging hinaus, bevor die erste beantwortet war")
     this.pending = submission
     this.outbox.push(submission)
+    if (submission.change.type === "delete") this.replacements.add(submission.change.replacement)
     return true
   }
 
@@ -196,7 +221,7 @@ class Client {
 
     if (message.type === "rejected") {
       assert.equal(message.id, this.pending.id)
-      this.assertRejectable(this.pending.change, message.reason)
+      this.assertRejectable(this.pending.change, message.reason, message.serverState)
       if (this.pending.change.type === "create") this.lost.add(this.pending.change.item)
       this.pending = null
       this.sync.rejected(message)
@@ -216,13 +241,24 @@ class Client {
     assert.deepEqual(this.sync.view(), before, "die Annahme der eigenen Änderung veränderte die Anzeige")
   }
 
-  assertRejectable(change, reason) {
-    const lost = namedItems(change).some((id) => this.lost.has(id))
+  assertRejectable(change, reason, state) {
+    const named = namedItems(change)
+    const lost = named.some(
+      (id) => !state.items.has(id) && (this.lost.has(id) || this.replacements.has(id)),
+    )
 
     if (change.type === "text" && reason === "line_break") {
       assert.deepEqual(insertedTexts(change), ["\n"], "die Ablehnung nahm gültiges Tippen mit")
     } else if (reason === "unknown_item") {
       assert.ok(lost, "abgelehnt wurde eine Änderung an einem Eintrag, den es geben müsste")
+    } else if (reason === "deleted_item") {
+      assert.ok(
+        named.some((id) => state.items.has(id) && isDeleted(state, id)),
+        "abgelehnt als gelöscht wurde eine Änderung, deren Einträge alle sichtbar sind",
+      )
+    } else if (reason === "not_deleted") {
+      assert.equal(change.type, "restore")
+      assert.equal(state.items.get(change.item).deleted, false)
     } else {
       assert.notEqual(change.type, "text", `abgelehnt wurde Tippen, das gelten müsste: ${reason}`)
       assert.ok(["cycle", "not_a_child"].includes(reason), `unerwarteter Grund ${reason}`)
@@ -233,7 +269,7 @@ class Client {
 // Die Einträge, die eine Änderung nennt.
 function namedItems(change) {
   if (change.type === "text") return change.edits.map(({target}) => target)
-  if (change.type === "check") return [change.item]
+  if (change.type === "check" || change.type === "delete" || change.type === "restore") return [change.item]
   return [change.item, change.parent, change.after].filter((id) => id !== null)
 }
 
@@ -293,14 +329,16 @@ function simulate(seed) {
 
   for (let step = 0; step < STEPS; step++) {
     const client = rand.pick(clients)
-    const action = rand.int(11)
+    const action = rand.int(13)
 
     if (action < 2) client.type(rand)
     else if (action === 2) client.create(rand)
     else if (action === 3) client.move(rand)
     else if (action === 4) client.check(rand)
-    else if (action < 7) client.send()
-    else if (action < 9) client.arrive()
+    else if (action === 5) client.remove(rand)
+    else if (action === 6) client.restore(rand)
+    else if (action < 9) client.send()
+    else if (action < 11) client.arrive()
     else client.receive()
 
     assertCursorInText(client)
@@ -342,10 +380,16 @@ describe("Zufallssimulation", () => {
         server.history.some((change) => change.type === "move"),
         "der Server hat kein Verschieben angenommen",
       )
-      assert.ok(
-        server.history.some((change) => change.type === "check"),
-        "der Server hat kein Abhaken angenommen",
-      )
+      for (const [type, name] of [
+        ["check", "Abhaken"],
+        ["delete", "Löschen"],
+        ["restore", "Wiederherstellen"],
+      ]) {
+        assert.ok(
+          server.history.some((change) => change.type === type),
+          `der Server hat kein ${name} angenommen`,
+        )
+      }
       assertTree(server.state)
       for (const client of clients) {
         assert.deepEqual(client.sync.view(), toWire(server.state))

@@ -36,8 +36,8 @@ defmodule Listic.Outlines.Outline do
 
       argument :new_items, {:array, :map} do
         description """
-        Die neuen Einträge, je mit `id`, `parent_id`, `position`, `text` und `checked`;
-        ein Elternteil steht vor seinen Unter-Einträgen.
+        Die neuen Einträge, je mit `id`, `parent_id`, `position`, `text`, `checked`
+        und `deleted_at`; ein Elternteil steht vor seinen Unter-Einträgen.
         """
 
         allow_nil? false

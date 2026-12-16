@@ -9,7 +9,7 @@ defmodule Listic.Sync do
   ## Datenform der Änderungen
 
   Eine Änderung ist eine JSON-Form mit dem Schlüssel `type`. Bisher gibt es
-  vier Arten.
+  sechs Arten.
 
   „Text ändern“:
 
@@ -46,6 +46,26 @@ defmodule Listic.Sync do
   setzt abgehakt am Eintrag `item` auf den Wahrheitswert `value`. Der Haken
   gilt nur für den Eintrag selbst; seine Unter-Einträge behalten ihren Stand.
 
+  „Löschen“:
+
+      {"type": "delete", "item": "a", "replacement": "<Ersatz-ID>"}
+
+  markiert nur den Eintrag `item` als gelöscht; die Einträge darunter bleiben
+  unverändert und gelten als gelöscht, weil ein Eintrag über ihnen gelöscht
+  ist. Gelöschte Einträge bleiben im Stand an ihrem Platz. Stünde die Liste
+  danach ohne sichtbaren Eintrag da, legt dieselbe Änderung einen leeren
+  Eintrag mit der Ersatz-ID `replacement` als ersten auf oberster Ebene an.
+  Die Ersatz-ID ist eine UUID in Kleinbuchstaben, für jedes Löschen frisch;
+  ob sie frei ist, wird nur geprüft, wenn der Ersatz-Eintrag entsteht.
+
+  „Wiederherstellen“:
+
+      {"type": "restore", "item": "a"}
+
+  nimmt die Markierung des Eintrags `item` zurück; er steht samt allem
+  darunter wieder an seinem alten Platz. Das gilt nur, wenn der Eintrag
+  selbst gelöscht wurde und keiner der Einträge über ihm als gelöscht gilt.
+
   Kennung, Prozess-Kennung und Revision gehören nicht zur Änderung selbst,
   sondern zu ihrem Einreichen beim Listen-Prozess.
   """
@@ -71,6 +91,7 @@ defmodule Listic.Sync do
   - `:not_a_child`: Der Vorgänger ist kein Unter-Eintrag des genannten Elternteils.
   - `:cycle`: Das neue Elternteil eines Verschiebens ist der Eintrag selbst oder
     einer der Einträge darunter.
+  - `:not_deleted`: Der wiederhergestellte Eintrag wurde nicht selbst gelöscht.
   """
   @type reason ::
           :malformed
@@ -83,6 +104,7 @@ defmodule Listic.Sync do
           | :id_taken
           | :not_a_child
           | :cycle
+          | :not_deleted
 
   @doc """
   Prüft, ob eine Änderung richtig aufgebaut ist, ohne sie an einem Stand zu
@@ -111,6 +133,14 @@ defmodule Listic.Sync do
 
   def well_formed?(%{"type" => "check", "item" => item, "value" => value} = change)
       when map_size(change) == 3 and is_binary(item) and is_boolean(value),
+      do: true
+
+  def well_formed?(%{"type" => "delete", "item" => item, "replacement" => replacement} = change)
+      when map_size(change) == 3 and is_binary(item) and is_binary(replacement),
+      do: uuid?(replacement)
+
+  def well_formed?(%{"type" => "restore", "item" => item} = change)
+      when map_size(change) == 2 and is_binary(item),
       do: true
 
   def well_formed?(_change), do: false
@@ -142,8 +172,48 @@ defmodule Listic.Sync do
       change["type"] == "create" -> apply_create(state, change)
       change["type"] == "move" -> apply_move(state, change)
       change["type"] == "check" -> apply_check(state, change)
+      change["type"] == "delete" -> apply_delete(state, change)
+      change["type"] == "restore" -> apply_restore(state, change)
     end
   end
+
+  # Löschen leert die Cursor im gelöschten Zweig. Bleibt kein sichtbarer
+  # Eintrag, entsteht der Ersatz-Eintrag; nur dann zählt, ob die Ersatz-ID
+  # frei ist.
+  defp apply_delete(state, %{"item" => item, "replacement" => replacement}) do
+    with :ok <- check_target(state, item) do
+      state = state |> State.put_deleted(item, true) |> clear_cursors_in_branch(item)
+
+      cond do
+        State.any_visible?(state) -> {:ok, state}
+        Map.has_key?(state.items, replacement) -> {:error, :id_taken}
+        true -> {:ok, State.insert_item(state, replacement, nil, nil)}
+      end
+    end
+  end
+
+  # Wiederherstellen lässt alle Cursor unverändert.
+  defp apply_restore(state, %{"item" => item}) do
+    cond do
+      not Map.has_key?(state.items, item) -> {:error, :unknown_item}
+      not state.items[item].deleted -> {:error, :not_deleted}
+      State.deleted?(state, state.items[item].parent) -> {:error, :deleted_item}
+      true -> {:ok, State.put_deleted(state, item, false)}
+    end
+  end
+
+  defp clear_cursors_in_branch(state, item) do
+    cursors =
+      Map.reject(state.cursors, fn {_connection, cursor} -> in_branch?(state, cursor, item) end)
+
+    %{state | cursors: cursors}
+  end
+
+  # Ob ein Cursor in dem Eintrag `item` oder einem Eintrag darunter steht.
+  defp in_branch?(_state, %{target: :title}, _item), do: false
+
+  defp in_branch?(state, %{target: target}, item),
+    do: Map.has_key?(state.items, target) and item in State.self_and_ancestors(state, target)
 
   # Anlegen lässt alle Cursor unverändert.
   defp apply_create(state, %{"item" => item, "parent" => parent, "after" => predecessor}) do
@@ -231,17 +301,23 @@ defmodule Listic.Sync do
 
   @doc """
   Rechnet einen Cursor an einer richtig aufgebauten Änderung um, nach
-  denselben Regeln wie `apply_change/2`. Fügt die Änderung genau an einer
-  Position Text ein, steht sie danach hinter dem eingefügten Text. Ein
-  Cursor ohne Paar an seinem Ziel bleibt, wie er ist; `nil` bleibt `nil`.
+  denselben Regeln wie `apply_change/2`; `state` ist der Stand, auf den die
+  Änderung angewendet wurde. Fügt die Änderung genau an einer Position Text
+  ein, steht sie danach hinter dem eingefügten Text. Löschen leert einen
+  Cursor im gelöschten Zweig. Ein Cursor ohne Paar an seinem Ziel bleibt,
+  wie er ist; `nil` bleibt `nil`.
   """
-  @spec transform_cursor(State.cursor() | nil, change()) :: State.cursor() | nil
-  def transform_cursor(nil, _change), do: nil
+  @spec transform_cursor(State.cursor() | nil, change(), State.t()) :: State.cursor() | nil
+  def transform_cursor(nil, _change, _state), do: nil
 
-  def transform_cursor(cursor, %{"type" => type}) when type in ["create", "move", "check"],
-    do: cursor
+  def transform_cursor(cursor, %{"type" => type}, _state)
+      when type in ["create", "move", "check", "restore"],
+      do: cursor
 
-  def transform_cursor(cursor, %{"type" => "text", "edits" => edits}) do
+  def transform_cursor(cursor, %{"type" => "delete", "item" => item}, state),
+    do: if(in_branch?(state, cursor, item), do: nil, else: cursor)
+
+  def transform_cursor(cursor, %{"type" => "text", "edits" => edits}, _state) do
     Enum.reduce(edits, cursor, fn edit, cursor ->
       transform_cursor_at(cursor, State.target_from_wire(edit["target"]), edit["delta"])
     end)

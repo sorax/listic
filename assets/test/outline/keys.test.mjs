@@ -1,4 +1,5 @@
-// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓ und Strg/Cmd+Enter tun:
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑, Alt+↓, Strg/Cmd+Enter, Backspace und
+// Strg/Cmd+Shift+Backspace tun:
 // angezeigter Stand
 // und eigener Cursor hinein, die Aktion für das Sync-Modul oder das Ziel des
 // Wechsels heraus.
@@ -6,7 +7,7 @@
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
-import {checkAction, enterAction, moveAction, neighborTarget} from "../../js/outline/keys.mjs"
+import {checkAction, deleteAction, enterAction, moveAction, neighborTarget} from "../../js/outline/keys.mjs"
 
 function item(id, text, children = [], deleted = false) {
   return {id, text, checked: false, deleted, children}
@@ -234,5 +235,51 @@ describe("checkAction", () => {
     assert.equal(checkAction(flat, null), null)
     assert.equal(checkAction(deleted, at("a", 0)), null)
     assert.equal(checkAction(flat, at("q", 0)), null)
+  })
+})
+
+describe("deleteAction", () => {
+  const tree = view([item("a", "oben", [item("b", ""), item("x", "weg", [], true)]), item("c", "")])
+
+  test("Backspace in einem leeren Eintrag ohne Unter-Einträge löscht ihn", () => {
+    assert.deepEqual(deleteAction(tree, at("c", 0), "backspace"), {item: "c"})
+    assert.deepEqual(deleteAction(tree, at("b", 0), "backspace"), {item: "b"})
+  })
+
+  test("Backspace in einem leeren Eintrag, der nur gelöschte Unter-Einträge hat, löscht ihn", () => {
+    const empty = view([item("a", "", [item("x", "weg", [], true)]), item("c", "drei")])
+
+    assert.deepEqual(deleteAction(empty, at("a", 0), "backspace"), {item: "a"})
+  })
+
+  test("Backspace löscht nichts in einem Eintrag mit Text oder mit sichtbaren Unter-Einträgen", () => {
+    const withChildren = view([item("a", "", [item("b", "unten")]), item("c", "drei")])
+
+    assert.equal(deleteAction(tree, at("a", 0), "backspace"), null)
+    assert.equal(deleteAction(withChildren, at("a", 0), "backspace"), null)
+  })
+
+  test("Backspace im einzigen, leeren Eintrag der Liste löst nichts aus, auch neben gelöschten", () => {
+    const single = view([item("x", "weg", [], true), item("a", "")])
+
+    assert.equal(deleteAction(single, at("a", 0), "backspace"), null)
+  })
+
+  test("Strg/Cmd+Shift+Backspace löscht den Eintrag samt allem darunter, an jeder Cursorstelle und mit Auswahl", () => {
+    assert.deepEqual(deleteAction(tree, at("a", 2), "branch"), {item: "a"})
+    assert.deepEqual(deleteAction(tree, {target: "a", anchor: 1, head: 3}, "branch"), {item: "a"})
+  })
+
+  test("Strg/Cmd+Shift+Backspace löscht auch den einzigen Eintrag; den Ersatz-Eintrag legt das Löschen selbst an", () => {
+    const single = view([item("a", "Milch", [item("b", "Brot")])])
+
+    assert.deepEqual(deleteAction(single, at("a", 5), "branch"), {item: "a"})
+  })
+
+  test("im Titel und ohne Cursor löscht keine der beiden Tasten etwas", () => {
+    for (const kind of ["backspace", "branch"]) {
+      assert.equal(deleteAction(tree, at("title", 0), kind), null)
+      assert.equal(deleteAction(tree, null, kind), null)
+    }
   })
 })

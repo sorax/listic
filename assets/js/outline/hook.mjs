@@ -17,13 +17,18 @@
 // Strg/Cmd+Enter hakt den Eintrag des Cursors ab oder entfernt den Haken,
 // wie `keys.mjs` es sagt; der Cursor bleibt dabei stehen. Einen abgehakten
 // Eintrag zeichnet er durchgestrichen, nur ihn selbst, nicht seine
-// Unter-Einträge.
+// Unter-Einträge. Backspace in einem leeren Eintrag und
+// Strg/Cmd+Shift+Backspace löschen, wie `keys.mjs` es sagt; wohin der Cursor
+// danach rückt, bestimmt das Sync-Modul.
 //
 // Ändert sich die Struktur, lässt er die Elemente bestehender Einträge
 // stehen und fügt nur hinzu, entfernt oder versetzt, was sich geändert hat.
 // So bleiben Fokus, Auswahl und eine laufende zusammengesetzte
 // Zeicheneingabe in den übrigen Einträgen erhalten. Versetzt er den Eintrag
 // mit dem Fokus, setzt er Fokus und eigenen Cursor danach wieder hinein.
+// Verschwindet der Eintrag mit dem Fokus, weil jemand ihn gelöscht hat,
+// bekommt das Ziel des eigenen Cursors den Fokus, damit Weitertippen dort
+// landet.
 //
 // Mit der LiveView spricht er über vier Ereignisse: `join` tritt bei und
 // bekommt den vollen Stand als Antwort, `submit` reicht die nächste
@@ -33,7 +38,7 @@
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
-import {checkAction, enterAction, moveAction, neighborTarget} from "./keys.mjs"
+import {checkAction, deleteAction, enterAction, moveAction, neighborTarget} from "./keys.mjs"
 import {inputDelta, plainLine} from "./text_input.mjs"
 
 const TITLE = "title"
@@ -116,6 +121,7 @@ export const Outline = {
       const plain = !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
       const command = (event.ctrlKey || event.metaKey) && !(event.shiftKey || event.altKey)
       const onlyAlt = event.altKey && !(event.shiftKey || event.ctrlKey || event.metaKey)
+      const branch = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey
       const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
 
       // Enter erzeugt nie einen Zeilenumbruch; ohne Zusatztaste legt es an
@@ -134,6 +140,12 @@ export const Outline = {
         if (ready) this.move(event.key === "ArrowUp" ? "up" : "down")
       } else if (plain && ready && vertical) {
         this.arrow(event, event.key === "ArrowUp" ? -1 : 1)
+      } else if (event.key === "Backspace" && branch) {
+        // Löscht den Zweig an jeder Cursorstelle, nie Text.
+        event.preventDefault()
+        if (ready) this.remove("branch")
+      } else if (event.key === "Backspace" && plain && ready) {
+        this.backspace(event)
       }
     })
 
@@ -218,6 +230,34 @@ export const Outline = {
     if (!action) return
 
     this.sync.move(action)
+    this.render()
+    this.focusCursor()
+    this.submit()
+  },
+
+  // Backspace: löscht einen leeren Eintrag, wie `deleteAction` es sagt. In
+  // einem leeren Eintrag gibt es nichts anderes zu löschen; dort tut der
+  // Browser nie etwas, auch wenn nichts gelöscht wird. Sonst löscht er Text.
+  backspace(event) {
+    const target = targetOf(event.target)
+    if (!this.connection.joined || target === null || target === TITLE) return
+    if (this.elements.get(target).textContent !== "") return
+
+    event.preventDefault()
+    this.remove("backspace")
+  },
+
+  // Backspace und Strg/Cmd+Shift+Backspace: löscht den Eintrag, wie
+  // `deleteAction` es sagt, und setzt Fokus und Cursor dorthin, wo das
+  // Sync-Modul ihn danach hinsetzt.
+  remove(kind) {
+    if (!this.connection.joined) return
+
+    this.readSelection()
+    const action = deleteAction(this.sync.view(), this.sync.cursor(), kind)
+    if (!action) return
+
+    this.sync.delete(action)
     this.render()
     this.focusCursor()
     this.submit()
@@ -427,6 +467,10 @@ export const Outline = {
       element.focus()
       const cursor = this.sync.cursor()
       if (cursor?.target === focused) placeCursor(element, cursor)
+    } else if (focused !== null && !element) {
+      // Der Eintrag mit dem Fokus ist gelöscht; der eigene Cursor steht schon
+      // im Eintrag darüber oder im ersten.
+      this.focusCursor()
     }
   },
 

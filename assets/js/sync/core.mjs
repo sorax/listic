@@ -27,17 +27,32 @@
 //
 //     {"type": "check", "item": "a", "value": true}
 //
+// und „Löschen“, das nur den Eintrag `item` als gelöscht markiert; die
+// Einträge darunter gelten damit als gelöscht und bleiben, wie sie sind.
+// Stünde die Liste danach ohne sichtbaren Eintrag da, entsteht ein leerer
+// Eintrag mit der Ersatz-ID `replacement`, einer UUID in Kleinbuchstaben, als
+// erster auf oberster Ebene; nur dann muss die Ersatz-ID frei sein:
+//
+//     {"type": "delete", "item": "a", "replacement": "<Ersatz-ID>"}
+//
+// und „Wiederherstellen“, das die Markierung zurücknimmt, sofern der Eintrag
+// selbst gelöscht wurde und keiner über ihm als gelöscht gilt:
+//
+//     {"type": "restore", "item": "a"}
+//
 // Ablehnungsgründe sind die Namen der Gründe des Sync-Kerns als Text:
 // `malformed`, `unknown_item`, `deleted_item`, `length_mismatch`,
 // `split_surrogate`, `line_break`, `nul_character`, `id_taken`,
-// `not_a_child`, `cycle`.
+// `not_a_child`, `cycle`, `not_deleted`.
 
 import {
   TITLE,
+  anyVisible,
   insertItem,
   isDeleted,
   moveItem,
   putChecked,
+  putDeleted,
   putText,
   selfAndAncestors,
   textOf,
@@ -51,6 +66,8 @@ export function wellFormed(change) {
   if (change.type === "create") return wellFormedCreate(change)
   if (change.type === "move") return wellFormedMove(change)
   if (change.type === "check") return wellFormedCheck(change)
+  if (change.type === "delete") return wellFormedDelete(change)
+  if (change.type === "restore") return wellFormedRestore(change)
 
   if (Object.keys(change).length !== 2) return false
   if (change.type !== "text" || !Array.isArray(change.edits) || change.edits.length === 0) {
@@ -79,6 +96,19 @@ function wellFormedCheck(change) {
     typeof change.item === "string" &&
     typeof change.value === "boolean"
   )
+}
+
+function wellFormedDelete(change) {
+  return (
+    Object.keys(change).length === 3 &&
+    typeof change.item === "string" &&
+    typeof change.replacement === "string" &&
+    UUID.test(change.replacement)
+  )
+}
+
+function wellFormedRestore(change) {
+  return Object.keys(change).length === 2 && typeof change.item === "string"
 }
 
 // Eintrag, Elternteil und Vorgänger, wie Anlegen und Verschieben sie nennen.
@@ -112,11 +142,27 @@ export function applyChange(state, change) {
   if (change.type === "create") return applyCreate(state, change)
   if (change.type === "move") return applyMove(state, change)
   if (change.type === "check") return applyCheck(state, change)
+  if (change.type === "delete") return applyDelete(state, change)
+  if (change.type === "restore") return applyRestore(state, change)
 
+  return applyText(state, change, checkTarget)
+}
+
+// Wendet eine richtig aufgebaute Text-Änderung auch an einem gelöschten
+// Eintrag an, dessen Text im Stand bleibt; nur ein unbekanntes Ziel und ein
+// unpassendes Delta lehnt sie ab. Das braucht das Sync-Modul für die
+// Anzeige: Tippen, das galt, als es eingegeben wurde, bleibt so Teil des
+// Stands, auf dem die Eingaben dahinter formuliert sind, auch wenn jemand
+// sein Ziel inzwischen gelöscht hat.
+export function applyTextToDeleted(state, change) {
+  return applyText(state, change, (current, target) => (textOf(current, target) === undefined ? "unknown_item" : null))
+}
+
+function applyText(state, change, check) {
   let current = state
 
   for (const {target, delta} of change.edits) {
-    const error = checkTarget(current, target)
+    const error = check(current, target)
     if (error) return {ok: false, error}
 
     const result = applyDelta(textOf(current, target), delta)
@@ -168,6 +214,49 @@ function applyCheck(state, {item, value}) {
   return {ok: true, state: putChecked(state, item, value)}
 }
 
+// Löschen leert die Cursor im gelöschten Zweig. Bleibt kein sichtbarer
+// Eintrag, entsteht der Ersatz-Eintrag; nur dann zählt, ob die Ersatz-ID frei
+// ist.
+function applyDelete(state, {item, replacement}) {
+  const error = checkItem(state, item)
+  if (error) return {ok: false, error}
+
+  const deleted = clearCursorsInBranch(putDeleted(state, item, true), item)
+
+  if (anyVisible(deleted)) return {ok: true, state: deleted}
+  if (deleted.items.has(replacement)) return {ok: false, error: "id_taken"}
+  return {ok: true, state: insertItem(deleted, replacement, null, null)}
+}
+
+// Wiederherstellen lässt alle Cursor unverändert.
+function applyRestore(state, {item}) {
+  const entry = state.items.get(item)
+  if (!entry) return {ok: false, error: "unknown_item"}
+  if (!entry.deleted) return {ok: false, error: "not_deleted"}
+  if (entry.parent !== null && isDeleted(state, entry.parent)) return {ok: false, error: "deleted_item"}
+
+  return {ok: true, state: putDeleted(state, item, false)}
+}
+
+function clearCursorsInBranch(state, item) {
+  const cursors = {}
+
+  for (const [connection, cursor] of Object.entries(state.cursors)) {
+    if (!inBranch(state, cursor, item)) cursors[connection] = cursor
+  }
+
+  return {...state, cursors}
+}
+
+// Ob ein Cursor in dem Eintrag `item` oder einem Eintrag darunter steht.
+function inBranch(state, cursor, item) {
+  return (
+    cursor.target !== TITLE &&
+    state.items.has(cursor.target) &&
+    selfAndAncestors(state, cursor.target).includes(item)
+  )
+}
+
 function checkTarget(state, target) {
   return target === TITLE ? null : checkItem(state, target)
 }
@@ -180,10 +269,13 @@ function checkItem(state, id) {
   return null
 }
 
-// Rechnet eine Auswahl an einer richtig aufgebauten Änderung um. Eine
-// Auswahl ohne Paar an ihrem Ziel bleibt, wie sie ist; Anlegen,
-// Verschieben und Abhaken lassen sie unverändert.
-export function transformCursor(cursor, change) {
+// Rechnet eine Auswahl an einer richtig aufgebauten Änderung um; `state`
+// ist der Stand, auf den die Änderung angewendet wird. Löschen leert eine
+// Auswahl im gelöschten Zweig (`null`). Eine Auswahl ohne Paar an ihrem Ziel
+// bleibt, wie sie ist; Anlegen, Verschieben, Abhaken und Wiederherstellen
+// lassen sie unverändert.
+export function transformCursor(cursor, change, state) {
+  if (change.type === "delete") return inBranch(state, cursor, change.item) ? null : cursor
   if (change.type !== "text") return cursor
 
   const edit = change.edits.find(({target}) => target === cursor.target)
@@ -201,7 +293,7 @@ function transformCursors(state, target, delta) {
   const cursors = {}
 
   for (const [connection, cursor] of Object.entries(state.cursors)) {
-    cursors[connection] = cursor.target === target ? transformCursor(cursor, change) : cursor
+    cursors[connection] = cursor.target === target ? transformCursor(cursor, change, state) : cursor
   }
 
   return {...state, cursors}

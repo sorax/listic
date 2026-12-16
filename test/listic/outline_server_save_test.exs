@@ -354,6 +354,123 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "gelöschte Einträge" do
+    test "bleiben nach Beenden und Neustart gelöscht und wiederherstellbar, die Datenbank trägt den Löschzeitpunkt" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      under = seed_item(outline, %{text: "darunter", parent_id: first.id, position: 0})
+      second = seed_item(outline, %{text: "zwei", position: 1})
+      alice = connect(outline.id, @alice)
+      [fresh, replacement] = for _ <- 1..2, do: Ecto.UUID.generate()
+      started = DateTime.utc_now()
+
+      changes = [
+        # Ein neuer Eintrag, der gelöscht wird, bevor er je geschrieben ist.
+        create(fresh, nil, second.id),
+        delete_item(fresh),
+        delete_item(first.id),
+        delete_item(second.id, replacement)
+      ]
+
+      for {change, revision} <- Enum.with_index(changes) do
+        submit(alice, "k#{revision}", revision, change)
+        assert {:accepted, %{revision: _revision}} = next_event(alice)
+      end
+
+      assert %{
+               "items" => [
+                 %{"id" => ^replacement, "deleted" => false},
+                 %{"id" => first_id, "deleted" => true, "children" => [%{"deleted" => false}]},
+                 %{"id" => second_id, "deleted" => true},
+                 %{"id" => ^fresh, "deleted" => true}
+               ]
+             } = restart(outline, alice)
+
+      assert {first_id, second_id} == {first.id, second.id}
+
+      deleted_at = Map.new(load_items(outline), &{&1.id, &1.deleted_at})
+      assert deleted_at[under.id] == nil
+      assert deleted_at[replacement] == nil
+
+      for id <- [first.id, second.id, fresh] do
+        assert DateTime.compare(deleted_at[id], started) != :lt
+      end
+
+      # Wiederherstellen nimmt den Löschzeitpunkt zurück; ein Eintrag, der
+      # gelöscht bleibt und nur seinen Platz ändert, behält ihn.
+      bob = connect(outline.id, @bob)
+      submit(bob, "k-restore", 0, restore_item(first.id))
+      submit(bob, "k-front", 1, create(Ecto.UUID.generate(), nil, nil))
+      assert {:accepted, %{revision: 1}} = next_event(bob)
+      assert {:accepted, %{revision: 2}} = next_event(bob)
+
+      assert %{
+               "items" => [_front, _replacement, %{"id" => ^first_id, "deleted" => false} | _rest]
+             } =
+               restart(outline, bob)
+
+      after_restore = Map.new(load_items(outline), &{&1.id, &1.deleted_at})
+      assert after_restore[first.id] == nil
+      assert after_restore[second.id] == deleted_at[second.id]
+    end
+
+    test "beim Laden entfernt der Listen-Prozess Einträge, die vor mehr als 30 Tagen gelöscht wurden, samt allem darunter endgültig" do
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      now = DateTime.utc_now()
+      old = DateTime.add(now, -31, :day)
+      young = DateTime.add(now, -29, :day)
+
+      expired = seed_item(outline, %{text: "alt", position: 1, deleted_at: old})
+      below = seed_item(outline, %{text: "darunter", parent_id: expired.id, position: 0})
+      deeper = seed_item(outline, %{text: "tiefer", parent_id: below.id, position: 0})
+      recent = seed_item(outline, %{text: "jung", position: 2, deleted_at: young})
+
+      nested =
+        seed_item(outline, %{text: "alt innen", parent_id: first.id, position: 0, deleted_at: old})
+
+      last = seed_item(outline, %{text: "Ende", position: 3})
+
+      state = connect(outline.id, @alice).joined.state
+
+      assert Enum.sort(Map.keys(state.items)) == Enum.sort([first.id, recent.id, last.id])
+      assert state.children[nil] == [first.id, recent.id, last.id]
+      assert state.children[first.id] in [nil, []]
+      assert State.deleted?(state, recent.id)
+
+      stored = Enum.map(load_items(outline), & &1.id)
+      assert Enum.sort(stored) == Enum.sort([first.id, recent.id, last.id])
+      for id <- [expired.id, below.id, deeper.id, nested.id], do: refute(id in stored)
+    end
+
+    test "nach dem Entfernen abgelaufener Einträge stehen die übrigen Geschwister lückenlos auf ihren Plätzen, und das nächste Speichern behält die Reihenfolge" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      old = DateTime.add(DateTime.utc_now(), -31, :day)
+
+      seed_item(outline, %{text: "alt 1", position: 1, deleted_at: old})
+      seed_item(outline, %{text: "alt 2", position: 2, deleted_at: old})
+      b = seed_item(outline, %{text: "B", position: 3})
+      c = seed_item(outline, %{text: "C", position: 4})
+      seed_item(outline, %{text: "alt innen", parent_id: first.id, position: 0, deleted_at: old})
+      inner = seed_item(outline, %{text: "innen", parent_id: first.id, position: 1})
+
+      alice = connect(outline.id, @alice)
+
+      assert positions(outline) == %{first.id => 0, b.id => 1, c.id => 2, inner.id => 0}
+
+      submit(alice, "k1", 0, insert(c.id, 1, "!"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+
+      b_id = b.id
+      c_id = c.id
+      assert %{"items" => [_first, %{"id" => ^b_id}, %{"id" => ^c_id}]} = restart(outline, alice)
+      assert positions(outline) == %{first.id => 0, b.id => 1, c.id => 2, inner.id => 0}
+    end
+  end
+
   describe "wenn das Schreiben fehlschlägt" do
     # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
     # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.
@@ -573,6 +690,8 @@ defmodule Listic.OutlineServerSaveTest do
     do: Ash.Seed.seed!(Item, Map.put(attrs, :outline_id, outline.id))
 
   defp load_items(outline), do: Outlines.get_outline!(outline.id, load: [:items]).items
+
+  defp positions(outline), do: Map.new(load_items(outline), &{&1.id, &1.position})
 
   defp texts(outline), do: Map.new(load_items(outline), &{&1.id, &1.text})
 
