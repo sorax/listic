@@ -39,12 +39,12 @@ defmodule Listic.Outlines.Item do
       die der Absender der Änderung erzeugt hat.
       """
 
-      accept [:id, :outline_id, :parent_id, :position, :text]
+      accept [:id, :outline_id, :parent_id, :position, :text, :checked]
     end
 
     update :save do
       description "Schreibt den Stand eines Eintrags aus dem Listen-Prozess."
-      accept [:text, :parent_id, :position]
+      accept [:text, :checked, :parent_id, :position]
     end
   end
 

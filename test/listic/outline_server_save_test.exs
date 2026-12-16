@@ -311,6 +311,49 @@ defmodule Listic.OutlineServerSaveTest do
     end
   end
 
+  describe "abgehakte Einträge" do
+    test "behalten ihren Haken nach Beenden und Neustart, auch neue, und ein entfernter Haken bleibt entfernt" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      [first] = load_items(outline)
+      done = seed_item(outline, %{text: "erledigt", position: 1, checked: true})
+      under = seed_item(outline, %{text: "darunter", parent_id: first.id, position: 0})
+      alice = connect(outline.id, @alice)
+      fresh = Ecto.UUID.generate()
+
+      changes = [
+        check(first.id, true),
+        check(done.id, false),
+        create(fresh, nil, done.id),
+        check(fresh, true)
+      ]
+
+      for {change, revision} <- Enum.with_index(changes) do
+        submit(alice, "k#{revision}", revision, change)
+        assert {:accepted, %{revision: _revision}} = next_event(alice)
+      end
+
+      assert %{
+               "items" => [
+                 %{"id" => first_id, "checked" => true, "children" => [%{"checked" => false}]},
+                 %{"id" => done_id, "checked" => false},
+                 %{"id" => ^fresh, "checked" => true}
+               ]
+             } = restart(outline, alice)
+
+      assert {first_id, done_id} == {first.id, done.id}
+      assert %{checked: false} = Enum.find(load_items(outline), &(&1.id == under.id))
+
+      # Ein Haken nach dem Schreiben wird erneut geschrieben.
+      bob = connect(outline.id, @bob)
+      submit(bob, "k-uncheck", 0, check(first.id, false))
+      assert {:accepted, %{revision: 1}} = next_event(bob)
+
+      assert %{"items" => [%{"id" => ^first_id, "checked" => false} | _rest]} =
+               restart(outline, bob)
+    end
+  end
+
   describe "wenn das Schreiben fehlschlägt" do
     # Das Fehlschlagen erzeugt der Test, indem er die Liste unter dem
     # Listen-Prozess aus der Datenbank nimmt und danach wieder anlegt.
