@@ -1,6 +1,7 @@
-// Was Enter, ↑ und ↓ auf der Listen-Seite tun, ohne DOM. Der Hook liest
-// die Tasten und reicht das Ergebnis an das Sync-Modul oder setzt den
-// Cursor; entschieden wird hier, am angezeigten Stand in JSON-Form. Wie
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑ und Alt+↓ auf der Listen-Seite
+// tun, ohne DOM. Der Hook liest die Tasten und reicht das Ergebnis an das
+// Sync-Modul oder setzt den Cursor; entschieden wird hier, am angezeigten
+// Stand in JSON-Form. Wie
 // überall zählen nur sichtbare, also nicht gelöschte Einträge als
 // Unter-Einträge, Geschwister, Vorgänger und Nachbarn.
 
@@ -43,6 +44,48 @@ export function enterAction(view, cursor) {
   if (cursor.head === 0) return {create: {parent, after: previous, focus: false}}
 
   return null
+}
+
+// Wohin ein Verschieben den Eintrag des eigenen Cursors setzt, als
+// `{item, parent, after}` für `Sync#move`, oder `null`, wenn dort kein Platz
+// dafür besteht. Der Cursor bleibt dabei, wo er ist, auch mit einer Auswahl.
+//
+// - `"indent"` (Tab): als letzten Unter-Eintrag des Vorgängers.
+// - `"outdent"` (Shift+Tab): eine Ebene hoch, direkt hinter das bisherige
+//   Elternteil; die nachfolgenden Geschwister bleiben beim alten.
+// - `"up"` (Alt+↑) und `"down"` (Alt+↓): vor den Nachbarn darüber oder hinter
+//   den Nachbarn darunter auf derselben Ebene.
+export function moveAction(view, cursor, kind) {
+  if (!cursor || cursor.target === TITLE) return null
+
+  const entries = visibleEntries(view)
+  const entry = entries.find(({item}) => item.id === cursor.target)
+  if (!entry) return null
+
+  const {item, parent, previous} = entry
+  const find = (id) => entries.find((other) => other.item.id === id)
+
+  switch (kind) {
+    case "indent": {
+      if (previous === null) return null
+      const last = find(previous).item.children.filter(visible).at(-1)
+      return {item: item.id, parent: previous, after: last?.id ?? null}
+    }
+
+    case "outdent":
+      return parent === null ? null : {item: item.id, parent: find(parent).parent, after: parent}
+
+    case "up":
+      return previous === null ? null : {item: item.id, parent, after: find(previous).previous}
+
+    case "down": {
+      const next = entries.find((other) => other.parent === parent && other.previous === item.id)
+      return next ? {item: item.id, parent, after: next.item.id} : null
+    }
+
+    default:
+      return null
+  }
 }
 
 // Das Ziel, in das ↑ (`direction` -1) oder ↓ (1) wechselt: der sichtbare

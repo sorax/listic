@@ -1,10 +1,11 @@
-// Was Enter, ↑ und ↓ tun: angezeigter Stand und eigener Cursor hinein,
-// die Aktion für das Sync-Modul oder das Ziel des Wechsels heraus.
+// Was Enter, ↑, ↓, Tab, Shift+Tab, Alt+↑ und Alt+↓ tun: angezeigter Stand
+// und eigener Cursor hinein, die Aktion für das Sync-Modul oder das Ziel des
+// Wechsels heraus.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
-import {enterAction, neighborTarget} from "../../js/outline/keys.mjs"
+import {enterAction, moveAction, neighborTarget} from "../../js/outline/keys.mjs"
 
 function item(id, text, children = [], deleted = false) {
   return {id, text, checked: false, deleted, children}
@@ -128,5 +129,81 @@ describe("neighborTarget", () => {
 
   test("ein unbekanntes Ziel hat keine Nachbarn", () => {
     assert.equal(neighborTarget(tree, "y", 1), null)
+  })
+})
+
+describe("moveAction", () => {
+  const tree = view([
+    item("a", "eins", [item("b", "zwei"), item("x", "weg", [], true), item("c", "drei", [item("d", "vier")])]),
+    item("e", "fünf"),
+    item("f", "sechs"),
+  ])
+
+  describe("Tab", () => {
+    test("macht den Eintrag zum letzten sichtbaren Unter-Eintrag seines Vorgängers", () => {
+      assert.deepEqual(moveAction(tree, at("e", 2), "indent"), {item: "e", parent: "a", after: "c"})
+    })
+
+    test("unter einen Vorgänger ohne sichtbare Unter-Einträge wird der Eintrag dessen erster", () => {
+      assert.deepEqual(moveAction(tree, at("f", 0), "indent"), {item: "f", parent: "e", after: null})
+      assert.deepEqual(moveAction(tree, at("c", 0), "indent"), {item: "c", parent: "b", after: null})
+    })
+
+    test("ein gelöschter Eintrag davor zählt nicht als Vorgänger", () => {
+      const withDeleted = view([item("x", "weg", [], true), item("a", "eins")])
+
+      assert.equal(moveAction(withDeleted, at("a", 0), "indent"), null)
+    })
+
+    test("ohne Vorgänger auf derselben Ebene geschieht nichts", () => {
+      assert.equal(moveAction(tree, at("a", 0), "indent"), null)
+      assert.equal(moveAction(tree, at("b", 0), "indent"), null)
+    })
+  })
+
+  describe("Shift+Tab", () => {
+    test("holt den Eintrag eine Ebene hoch, direkt hinter sein bisheriges Elternteil", () => {
+      assert.deepEqual(moveAction(tree, at("b", 1), "outdent"), {item: "b", parent: null, after: "a"})
+      assert.deepEqual(moveAction(tree, at("d", 1), "outdent"), {item: "d", parent: "a", after: "c"})
+    })
+
+    test("auf oberster Ebene geschieht nichts", () => {
+      assert.equal(moveAction(tree, at("e", 0), "outdent"), null)
+    })
+  })
+
+  describe("Alt+↑ und Alt+↓", () => {
+    test("Alt+↑ setzt den Eintrag vor seinen sichtbaren Nachbarn darüber", () => {
+      assert.deepEqual(moveAction(tree, at("f", 0), "up"), {item: "f", parent: null, after: "a"})
+      assert.deepEqual(moveAction(tree, at("e", 0), "up"), {item: "e", parent: null, after: null})
+    })
+
+    test("Alt+↑ überspringt gelöschte Einträge", () => {
+      assert.deepEqual(moveAction(tree, at("c", 0), "up"), {item: "c", parent: "a", after: null})
+    })
+
+    test("Alt+↓ setzt den Eintrag hinter seinen sichtbaren Nachbarn darunter", () => {
+      assert.deepEqual(moveAction(tree, at("b", 0), "down"), {item: "b", parent: "a", after: "c"})
+      assert.deepEqual(moveAction(tree, at("a", 0), "down"), {item: "a", parent: null, after: "e"})
+    })
+
+    test("ohne Nachbarn auf derselben Ebene geschieht nichts", () => {
+      assert.equal(moveAction(tree, at("b", 0), "up"), null)
+      assert.equal(moveAction(tree, at("c", 0), "down"), null)
+      assert.equal(moveAction(tree, at("d", 0), "up"), null)
+      assert.equal(moveAction(tree, at("f", 0), "down"), null)
+    })
+  })
+
+  test("auch mit einer Auswahl im Eintrag wird verschoben", () => {
+    assert.deepEqual(moveAction(tree, {target: "e", anchor: 0, head: 4}, "indent"), {item: "e", parent: "a", after: "c"})
+  })
+
+  test("im Titel, ohne Cursor und in einem unbekannten Eintrag geschieht nichts", () => {
+    for (const kind of ["indent", "outdent", "up", "down"]) {
+      assert.equal(moveAction(tree, at("title", 0), kind), null)
+      assert.equal(moveAction(tree, null, kind), null)
+      assert.equal(moveAction(tree, at("x", 0), kind), null)
+    }
   })
 })
