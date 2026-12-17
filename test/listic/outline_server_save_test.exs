@@ -175,6 +175,32 @@ defmodule Listic.OutlineServerSaveTest do
       assert Outlines.get_outline!(outline.id).title == "Einkauf"
     end
 
+    test "endet das Adressbuch der Listen, endet der Listen-Prozess mit ihm, schreibt seinen Stand, und das nächste Beitreten startet einen neuen" do
+      configure(save_delay_ms: @never, save_max_delay_ms: @never)
+      outline = Outlines.create_outline!()
+      alice = connect(outline.id, @alice)
+      server = alice.joined.server
+      monitor = Process.monitor(server)
+
+      submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
+      assert {:accepted, %{revision: 1}} = next_event(alice)
+
+      # Der Teil der Registry, bei dem der Listen-Prozess angemeldet ist.
+      [{_id, partition, :worker, _modules}] = Supervisor.which_children(Listic.OutlineRegistry)
+
+      capture_log(fn ->
+        Process.exit(partition, :kill)
+        assert_receive {:DOWN, ^monitor, :process, ^server, :killed}
+      end)
+
+      assert_saved(outline)
+      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+
+      after_restart = connect(outline.id, @bob).joined
+      assert after_restart.server != server
+      assert %{"title" => "Einkauf"} = State.to_wire(after_restart.state)
+    end
+
     test "nach Beenden und Neustart liefert das Beitreten denselben Stand mit neuer Prozess-Kennung" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
       outline = Outlines.create_outline!()

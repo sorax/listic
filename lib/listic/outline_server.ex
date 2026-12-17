@@ -61,6 +61,9 @@ defmodule Listic.OutlineServer do
 
   Er beendet sich, wenn 60 Sekunden lang keine Verbindung besteht und alles
   geschrieben ist. Bis dahin bleiben Prozess-Kennung und Verlauf erhalten.
+  Endet eine der Registries, bei denen er angemeldet ist, endet er mit ihr und
+  schreibt dabei wie beim Herunterfahren; das nächste Beitreten startet einen
+  neuen (`Listic.OutlineServer.Supervisor`).
 
   Jeder Schreibversuch meldet das Telemetrie-Ereignis
   `[:listic, :outline_server, :save]` mit den Metadaten `outline_id` und
@@ -279,6 +282,13 @@ defmodule Listic.OutlineServer do
   def handle_info({:DOWN, _ref, :process, pid, _reason}, server) do
     {:noreply, leave_connection(server, pid)}
   end
+
+  # Weil der Prozess Exits abfängt, kommt das Ende eines verlinkten Prozesses
+  # als Nachricht. Verlinkt sind neben dem Elternprozess, dessen Ende
+  # `GenServer` selbst behandelt, nur die beiden Registries, bei denen er sich
+  # anmeldet. Endet eine, endet er mit ihr, denn neu gestartet kennt sie ihn
+  # und seine IDs nicht mehr.
+  def handle_info({:EXIT, _registry, reason}, server), do: {:stop, reason, server}
 
   def handle_info({:timeout, timer, :save}, %{save_timer: timer} = server) do
     server |> save() |> continue()
