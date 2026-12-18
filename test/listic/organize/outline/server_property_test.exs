@@ -113,7 +113,7 @@ defmodule Listic.Organize.Outline.ServerPropertyTest do
               id = "#{revision}-#{index}"
               submit(connection, id, base, change)
               reported = report(connection, edit.cursor, states, revision)
-              {answer(connection, id), reported}
+              {answer(connection, id, change), reported}
             end)
 
           events =
@@ -168,28 +168,36 @@ defmodule Listic.Organize.Outline.ServerPropertyTest do
   # verändert hat, eine Änderung an einem Eintrag, den inzwischen jemand
   # gelöscht oder verschmolzen hat, ein Wiederherstellen, das nicht oder
   # nicht mehr gilt, und ein Verschmelzen, dessen Eintrag inzwischen
-  # Unter-Einträge oder einen anderen Eintrag über sich hat.
-  defp answer(%{pid: pid}, id) do
+  # Unter-Einträge oder einen anderen Eintrag über sich hat. Ein Verschmelzen
+  # scheitert auch an seiner Stelle, wenn zwischenzeitlich ein anderer
+  # Eintrag darüber stand und ins Ziel verschmolzen ist, oder wenn es einen
+  # Eintrag mit sich selbst verschmilzt und ein Teilen ihn auf einen anderen
+  # umlenkt.
+  defp answer(%{pid: pid}, id, change) do
     receive do
       {:stream, ^pid, {:accepted, %{id: ^id}}} ->
         :accepted
 
       {:stream, ^pid, {:rejected, %{id: ^id, reason: reason}}} ->
-        assert reason in [
-                 :cycle,
-                 :not_a_child,
-                 :deleted_item,
-                 :not_deleted,
-                 :unknown_item,
-                 :has_children,
-                 :not_above
-               ]
-
+        assert reason in rejections(change)
         :rejected
     after
       1_000 -> flunk("keine Antwort auf die Einreichung #{id}")
     end
   end
+
+  @rejections [
+    :cycle,
+    :not_a_child,
+    :deleted_item,
+    :not_deleted,
+    :unknown_item,
+    :has_children,
+    :not_above
+  ]
+
+  defp rejections(%{"type" => "merge"}), do: [:length_mismatch | @rejections]
+  defp rejections(_change), do: @rejections
 
   defp build_cursor(_state, %{empty: true}), do: nil
 
@@ -276,9 +284,9 @@ defmodule Listic.Organize.Outline.ServerPropertyTest do
   end
 
   defp build_change(state, %{kind: :restore} = edit) do
-    deleted = for {id, %{deleted: true}} <- state.items, do: id
-    candidates = if deleted == [], do: Map.keys(state.items), else: Enum.sort(deleted)
-    restore_item(pick(candidates, edit.target))
+    items = in_order(state)
+    deleted = Enum.filter(items, &state.items[&1].deleted)
+    restore_item(pick(if(deleted == [], do: items, else: deleted), edit.target))
   end
 
   defp build_change(state, edit) do
@@ -319,8 +327,13 @@ defmodule Listic.Organize.Outline.ServerPropertyTest do
 
   defp pick(list, number), do: Enum.at(list, rem(number, length(list)))
 
-  defp visible_items(state) do
-    state.items |> Map.keys() |> Enum.reject(&State.deleted?(state, &1)) |> Enum.sort()
+  defp visible_items(state), do: state |> in_order() |> Enum.reject(&State.deleted?(state, &1))
+
+  # Alle Einträge in der Reihenfolge des Baums. Die Auswahl hängt so nur vom
+  # Verlauf der Änderungen ab, nicht von den zufälligen IDs neuer Einträge;
+  # derselbe Seed wiederholt deshalb denselben Lauf.
+  defp in_order(state, parent \\ nil) do
+    state.children |> Map.get(parent, []) |> Enum.flat_map(&[&1 | in_order(state, &1)])
   end
 
   # Die Positionen in UTF-16-Einheiten, die kein Zeichen durchschneiden.

@@ -131,6 +131,36 @@ defmodule Listic.Organize.Outline.ServerMergeTest do
     assert next_event(alice) == {:rejected, %{id: "a2", reason: :has_children}}
   end
 
+  # Zwischenzeitlich stand ein anderer Eintrag zwischen beiden und ist ins
+  # Ziel verschmolzen. Danach steht das Ziel wieder direkt darüber, aber
+  # sein Text ist länger als die Stelle; welcher Text dazukam, kennt das
+  # Verschmelzen nicht.
+  test "ein veraltetes Verschmelzen, dessen Ziel inzwischen den Text eines anderen verschmolzenen Eintrags trägt, wird abgelehnt, und beide Texte bleiben",
+       %{outline: outline, upper: upper, lower: lower, alice: alice, bob: bob} do
+    between = Ecto.UUID.generate()
+
+    for {change, revision} <-
+          Enum.with_index(
+            [
+              create(between, upper, nil),
+              insert(between, 0, " und Käse"),
+              merge_item(between, upper, 5)
+            ],
+            3
+          ) do
+      submit(bob, "b#{revision}", revision, change)
+      assert {:accepted, _accepted} = next_event(alice)
+      assert {:accepted, _accepted} = next_event(bob)
+    end
+
+    submit(alice, "a1", 3, merge_item(lower, upper, 5))
+    assert next_event(alice) == {:rejected, %{id: "a1", reason: :length_mismatch}}
+
+    state = observe(outline, bob)
+    assert state.items[upper].text == "Milch und Käse"
+    assert state.items[lower].text == " und Brot"
+  end
+
   test "gelöschte Einträge unter dem verschwundenen hängen danach als letzte unter dem Ziel und lassen sich wiederherstellen",
        %{outline: outline, upper: upper, lower: lower, alice: alice, bob: bob} do
     [kept, gone] = for _ <- 1..2, do: Ecto.UUID.generate()
