@@ -49,7 +49,7 @@ msgid "Something went wrong!"
 msgstr "Etwas ist schiefgelaufen!"
 
 #: lib/listic_web/components/outline_components.ex:11
-#: lib/listic_web/live/outline_live/show.html.heex:45
+#: lib/listic_web/live/outline_live/show.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Untitled"
 msgstr "Ohne Titel"
@@ -60,7 +60,8 @@ msgid "We can't find the internet"
 msgstr "Keine Verbindung zum Internet"
 
 #: lib/listic_web/components/core_components.ex:84
-#: lib/listic_web/live/outline_live/show.html.heex:79
+#: lib/listic_web/live/outline_live/show.html.heex:80
+#: lib/listic_web/live/outline_live/show.html.heex:129
 #, elixir-autogen, elixir-format
 msgid "close"
 msgstr "Schließen"
@@ -70,7 +71,7 @@ msgstr "Schließen"
 msgid "Back to overview"
 msgstr "Zur Übersicht"
 
-#: lib/listic_web/live/outline_live/show.ex:73
+#: lib/listic_web/live/outline_live/show.ex:80
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
 msgstr "Diese Liste gibt es nicht."
@@ -95,17 +96,38 @@ msgstr "Dein Name"
 msgid "Editors of this list"
 msgstr "Bearbeiter dieser Liste"
 
-#: lib/listic_web/live/outline_live/show.html.heex:63
+#: lib/listic_web/live/outline_live/show.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted an empty item"
 msgstr "%{name} hat einen leeren Eintrag gelöscht"
 
-#: lib/listic_web/live/outline_live/show.html.heex:65
+#: lib/listic_web/live/outline_live/show.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted “%{text}”"
 msgstr "%{name} hat „%{text}“ gelöscht"
 
-#: lib/listic_web/live/outline_live/show.html.heex:74
+#: lib/listic_web/live/outline_live/show.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "Restore"
 msgstr "Wiederherstellen"
+
+#: lib/listic_web/live/outline_live/show.html.heex:51
+#: lib/listic_web/live/outline_live/show.html.heex:63
+#, elixir-autogen, elixir-format
+msgid "Connection lost"
+msgstr "Verbindung unterbrochen"
+
+#: lib/listic_web/live/outline_live/show.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "The list had to be reloaded. Your last inputs are missing."
+msgstr "Die Liste musste neu geladen werden. Deine letzten Eingaben fehlen."
+
+#: lib/listic_web/live/outline_live/show.html.heex:64
+#, elixir-autogen, elixir-format
+msgid "The list is locked until the connection is back."
+msgstr "Die Liste ist gesperrt, bis die Verbindung wieder steht."
+
+#: lib/listic_web/live/outline_live/show.html.heex:52
+#, elixir-autogen, elixir-format
+msgid "You can keep typing; your changes will be sent once the connection is back."
+msgstr "Du kannst weitertippen; deine Änderungen werden nachgereicht, sobald die Verbindung wieder steht."

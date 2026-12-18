@@ -16,15 +16,16 @@ const OTHER = {connection: "c-other", editor: {id: "e-other", name: "Du", color:
 function setup() {
   const pushed = []
   const errors = []
-  let loads = 0
+  const loads = []
+  const clock = {now: 0}
 
   let next = 0
-  const sync = new Sync({newId: () => `own-${++next}`})
+  const sync = new Sync({newId: () => `own-${++next}`, now: () => clock.now})
 
   const connection = new Connection({
     sync,
     push: (event, payload, onReply) => pushed.push({event, payload, onReply}),
-    loaded: () => loads++,
+    loaded: (info) => loads.push(info),
     report: (error) => errors.push(error),
   })
 
@@ -41,20 +42,38 @@ function setup() {
     submits,
     cursors,
     notices,
-    loads: () => loads,
+    clock,
+    loads: () => loads.length,
+    // Ob nach dem jeweiligen Laden Eingaben fehlten.
+    lost: () => loads.map((info) => info.lost),
     // Beantwortet das `index`-te Beitreten mit dem Stand `text` des Eintrags
     // `a` und der Revision `revision`.
-    reply: (index, {revision, text}) =>
+    reply: (index, {revision, text}) => joins()[index].onReply(fullState({revision, text})),
+    // Beantwortet das `index`-te Beitreten mit den verpassten Änderungen
+    // `missed` bis zur Revision `revision`.
+    replyMissed: (index, {revision, missed}) =>
       joins()[index].onReply({
-        connection: "c-own",
+        connection: "c-own-2",
         process: PROCESS,
         revision,
-        connections: [
-          {id: "c-own", editor: {id: "e-own", name: "Ich", color: "#000"}, cursor: null},
-          {id: OTHER.connection, editor: OTHER.editor, cursor: null},
-        ],
-        state: {title: "", items: [item(text)]},
+        connections: CONNECTIONS,
+        missed,
       }),
+  }
+}
+
+const CONNECTIONS = [
+  {id: "c-own", editor: {id: "e-own", name: "Ich", color: "#000"}, cursor: null},
+  {id: OTHER.connection, editor: OTHER.editor, cursor: null},
+]
+
+function fullState({revision, text, process = PROCESS}) {
+  return {
+    connection: "c-own",
+    process,
+    revision,
+    connections: CONNECTIONS,
+    state: {title: "", items: [item(text)]},
   }
 }
 
@@ -301,5 +320,135 @@ describe("Lösch-Hinweise", () => {
       {notices: [{item: "a", name: "Du", text: "Milch"}]},
       {notices: []},
     ])
+  })
+})
+
+describe("Verbindungsabbruch", () => {
+  test("ohne Verbindung bleibt die Liste 30 Sekunden bearbeitbar, reicht aber nichts ein", () => {
+    const page = setup()
+    assert.equal(page.connection.editable, false)
+    page.connection.join()
+    assert.equal(page.connection.editable, false)
+    page.reply(0, {revision: 3, text: "Milch"})
+    assert.equal(page.connection.editable, true)
+
+    page.connection.disconnected()
+    page.sync.edit("a", [{retain: 5}, {insert: "!"}])
+    page.connection.submit()
+
+    assert.equal(page.connection.editable, true)
+    assert.deepEqual(page.submits(), [])
+
+    page.clock.now += 30_000
+    assert.equal(page.connection.editable, false)
+  })
+
+  test("nach dem Wiederverbinden tritt sie mit Prozess-Kennung und Revision bei, bevor sie etwas einreicht, und reicht danach die Warteschlange nach", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.connection.disconnected()
+    page.sync.edit("a", [{retain: 5}, {insert: "!"}])
+    page.clock.now += 40_000
+
+    page.connection.rejoin()
+    assert.deepEqual(page.joins()[1].payload, {process: PROCESS, revision: 3})
+    page.connection.submit()
+    assert.deepEqual(page.submits(), [])
+
+    page.replyMissed(1, {revision: 4, missed: [accepted(4, [{insert: "Hafer"}])]})
+
+    assert.equal(page.connection.joined, true)
+    assert.equal(page.connection.editable, true)
+    assert.equal(text(page.sync), "HaferMilch!")
+    assert.deepEqual(page.lost(), [false, false])
+    page.connection.submit()
+    assert.deepEqual(page.submits(), [
+      {
+        id: "own-1",
+        process: PROCESS,
+        revision: 4,
+        change: {type: "text", edits: [{target: "a", delta: [{retain: 10}, {insert: "!"}]}]},
+      },
+    ])
+
+    // Ereignisse bis zur Revision der Antwort sind schon enthalten.
+    assert.equal(page.connection.receive(accepted(4, [{insert: "Hafer"}])), false)
+  })
+
+  test("bekommt sie nach dem Wiederverbinden den vollen Stand, meldet sie, ob Eingaben fehlen", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.connection.disconnected()
+    page.sync.edit("a", [{retain: 5}, {insert: "!"}])
+
+    page.connection.rejoin()
+    page.joins()[1].onReply(fullState({revision: 0, text: "Brot", process: "p2"}))
+
+    assert.equal(text(page.sync), "Brot")
+    assert.deepEqual(page.lost(), [false, true])
+
+    page.connection.disconnected()
+    page.connection.rejoin()
+    page.joins()[2].onReply(fullState({revision: 0, text: "Brot", process: "p3"}))
+    assert.deepEqual(page.lost(), [false, true, false])
+  })
+
+  test("passen die verpassten Änderungen nicht, meldet sie den Fehler und tritt für den vollen Stand neu bei", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.connection.disconnected()
+    page.connection.rejoin()
+
+    page.replyMissed(1, {revision: 5, missed: [accepted(5, [{insert: "x"}])]})
+
+    assert.equal(page.errors.length, 1)
+    assert.equal(page.connection.joined, false)
+    assert.deepEqual(page.joins()[2].payload, {})
+
+    page.reply(2, {revision: 5, text: "xMilch"})
+    assert.equal(page.connection.joined, true)
+    assert.equal(text(page.sync), "xMilch")
+  })
+})
+
+describe("voller Stand von der LiveView", () => {
+  function load(revision, text) {
+    return {type: "load", ...fullState({revision, text, process: "p2"})}
+  }
+
+  test("übernimmt den vollen Stand aus dem Strom und meldet, ob Eingaben fehlen", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.sync.edit("a", [{retain: 5}, {insert: "!"}])
+    page.connection.submit()
+
+    page.connection.receive(load(0, "Brot"))
+
+    assert.equal(text(page.sync), "Brot")
+    assert.deepEqual(page.lost(), [false, true])
+    assert.deepEqual(page.sync.since(), {process: "p2", revision: 0})
+
+    // Die nächste Einreichung geht auf dem neuen Stand hinaus.
+    page.sync.edit("a", [{retain: 4}, {insert: "?"}])
+    page.connection.submit()
+    assert.deepEqual(page.submits().at(-1).process, "p2")
+  })
+
+  test("während ein Beitreten läuft, gilt dessen Antwort statt des vollen Stands aus dem Strom", () => {
+    const page = setup()
+    page.connection.join()
+    page.reply(0, {revision: 3, text: "Milch"})
+    page.connection.disconnected()
+    page.connection.rejoin()
+
+    assert.equal(page.connection.receive(load(0, "Brot")), false)
+    page.replyMissed(1, {revision: 3, missed: []})
+
+    assert.equal(text(page.sync), "Milch")
+    assert.equal(page.loads(), 2)
   })
 })

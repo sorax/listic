@@ -99,19 +99,38 @@ defmodule Listic.Organize.Outline.Server do
   @typedoc "Eine Verbindung, wie sie Beitreten und der Strom nennen."
   @type connection :: %{id: String.t(), editor: Editor.t(), cursor: State.cursor() | nil}
 
-  @typedoc "Die Antwort auf ein Beitreten."
+  @typedoc "Eine angenommene Änderung, wie der Strom und das Beitreten sie nennen."
+  @type accepted :: %{
+          revision: pos_integer(),
+          id: term(),
+          change: term(),
+          sender: %{connection: String.t(), editor: Editor.t()}
+        }
+
+  @typedoc """
+  Die Antwort auf ein Beitreten: mit den verpassten Änderungen `missed` oder
+  mit dem vollen Stand `state`, nie mit beidem.
+  """
   @type joined :: %{
-          server: pid(),
-          connection: String.t(),
-          revision: non_neg_integer(),
-          process: String.t(),
-          connections: [connection()],
-          state: State.t()
+          required(:server) => pid(),
+          required(:connection) => String.t(),
+          required(:revision) => non_neg_integer(),
+          required(:process) => String.t(),
+          required(:connections) => [connection()],
+          optional(:state) => State.t(),
+          optional(:missed) => [accepted()]
         }
 
   @doc """
   Tritt der Liste als Verbindung bei; die Verbindung ist der aufrufende
   Prozess.
+
+  `since` nennt wahlweise die Prozess-Kennung (`:process`) und die letzte
+  bekannte Revision (`:revision`), etwa nach einem Verbindungsabbruch. Ist es
+  die Kennung dieses Listen-Prozesses und reicht sein Verlauf bis zu der
+  Revision zurück, enthält die Antwort unter `:missed` die seither
+  angenommenen Änderungen in der Reihenfolge ihrer Revisionen, mit denselben
+  Angaben wie im Strom. Sonst enthält sie unter `:state` den vollen Stand.
 
   Startet den Listen-Prozess bei Bedarf. Den Stand lädt dabei der aufrufende
   Prozess aus der Datenbank, damit ein langsames Laden nicht den Start
@@ -121,17 +140,18 @@ defmodule Listic.Organize.Outline.Server do
   Endet der Listen-Prozess, während die Verbindung beitritt, startet das
   Beitreten einen neuen.
   """
-  @spec join(String.t(), Editor.t()) :: {:ok, joined()} | {:error, :not_found}
-  def join(outline_id, %Editor{} = editor), do: join(outline_id, editor, @join_attempts)
+  @spec join(String.t(), Editor.t(), keyword()) :: {:ok, joined()} | {:error, :not_found}
+  def join(outline_id, %Editor{} = editor, since \\ []),
+    do: join(outline_id, editor, Map.new(since), @join_attempts)
 
-  defp join(outline_id, editor, attempts) do
+  defp join(outline_id, editor, since, attempts) do
     with {:ok, server} <- ensure_started(outline_id) do
       try do
-        GenServer.call(server, {:join, editor})
+        GenServer.call(server, {:join, editor, since})
       catch
         :exit, {reason, {GenServer, :call, _args}} = exit ->
           if attempts > 1 and ended?(reason),
-            do: join(outline_id, editor, attempts - 1),
+            do: join(outline_id, editor, since, attempts - 1),
             else: exit(exit)
       end
     end
@@ -147,6 +167,10 @@ defmodule Listic.Organize.Outline.Server do
   Der Listen-Prozess zieht sie an allen seither angenommenen Änderungen nach
   und wendet sie an. Das Einreichen liefert kein Ergebnis; Annahme,
   Ablehnung oder „veraltet“ kommen im Strom.
+
+  Eine Änderung gilt höchstens einmal je Kennung: Ist unter ihrer Kennung
+  seit ihrer Revision schon eine Änderung angenommen, von welcher Verbindung
+  auch immer, verwirft der Listen-Prozess sie still.
   """
   @spec submit(pid(), %{id: term(), process: String.t(), revision: integer(), change: term()}) ::
           :ok
@@ -240,7 +264,7 @@ defmodule Listic.Organize.Outline.Server do
   end
 
   @impl GenServer
-  def handle_call({:join, editor}, {pid, _tag}, server) do
+  def handle_call({:join, editor, since}, {pid, _tag}, server) do
     server = server |> cancel_idle_timer() |> remove_connection(pid)
     id = Ecto.UUID.generate()
     connection = %{id: id, pid: pid, editor: editor, monitor: Process.monitor(pid)}
@@ -252,12 +276,26 @@ defmodule Listic.Organize.Outline.Server do
       connection: id,
       revision: server.revision,
       process: server.process,
-      connections: Enum.map(Map.values(server.connections), &public(server, &1)),
-      state: server.state
+      connections: Enum.map(Map.values(server.connections), &public(server, &1))
     }
 
-    {:reply, {:ok, reply}, server}
+    {:reply, {:ok, Map.merge(reply, catch_up(server, since))}, server}
   end
+
+  # Die verpassten Änderungen, wenn Prozess-Kennung und Revision passen und
+  # der Verlauf so weit zurückreicht, sonst der volle Stand.
+  defp catch_up(%{process: process} = server, %{process: process, revision: revision})
+       when is_integer(revision) do
+    case history_since(server, revision) do
+      {:ok, later} ->
+        %{missed: Enum.map(later, &Map.take(&1, [:revision, :id, :change, :sender]))}
+
+      :stale ->
+        %{state: server.state}
+    end
+  end
+
+  defp catch_up(server, _since), do: %{state: server.state}
 
   @impl GenServer
   def handle_cast({:submit, pid, submission}, server) do
@@ -414,11 +452,17 @@ defmodule Listic.Organize.Outline.Server do
     %{server | save_timer: nil}
   end
 
+  # Eine Änderung, deren Kennung seit ihrer Revision schon angenommen ist,
+  # verwirft der Listen-Prozess still: Nach einem Verbindungsabbruch reicht
+  # der Absender sie über die neue Verbindung noch einmal ein, während die
+  # alte sie vielleicht noch zustellt. Die Annahme der ersten Fassung kommt
+  # im Strom; sie gilt so höchstens einmal.
   defp submit_change(server, connection, submission) do
     id = Map.get(submission, :id)
 
     with {:ok, revision, change} <- check_submission(server, submission),
          {:ok, later} <- history_since(server, revision),
+         false <- Enum.any?(later, &(&1.id == id)),
          change = Enum.reduce(later, change, &elem(Sync.transform(&1.change, &2), 1)),
          {:ok, state} <- Sync.apply_change(server.state, change),
          :ok <- claim_new_ids(server, state) do
@@ -431,6 +475,9 @@ defmodule Listic.Organize.Outline.Server do
 
       {:error, reason} ->
         notify(server, connection, {:rejected, %{id: id, reason: reason}})
+        server
+
+      true ->
         server
     end
   end
@@ -563,25 +610,23 @@ defmodule Listic.Organize.Outline.Server do
     revision = server.revision + 1
     now = System.monotonic_time(:millisecond)
 
+    accepted = %{
+      revision: revision,
+      id: id,
+      change: change,
+      sender: %{connection: connection.id, editor: connection.editor}
+    }
+
     history =
       Enum.take_while(
-        [%{revision: revision, change: change, base: server.state, at: now} | server.history],
+        [Map.merge(accepted, %{base: server.state, at: now}) | server.history],
         &(now - &1.at < server.config.history_ms)
       )
 
     server =
       mark_changed(%{server | revision: revision, state: state, history: history}, now)
 
-    broadcast(
-      server,
-      {:accepted,
-       %{
-         revision: revision,
-         id: id,
-         change: change,
-         sender: %{connection: connection.id, editor: connection.editor}
-       }}
-    )
+    broadcast(server, {:accepted, accepted})
 
     server
   end

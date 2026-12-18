@@ -21,6 +21,13 @@
 // ein Schritt, der eine fremde Änderung überschreiben würde, entfällt; ein
 // voller Stand leert den Verlauf.
 //
+// Reißt die Verbindung ab (`disconnected`), nimmt es weiter Eingaben in die
+// Warteschlange auf; nach 30 Sekunden ohne Verbindung gilt die Liste als
+// gesperrt (`locked`), bis ein Beitreten gelingt. Danach nennt es zum
+// Beitreten Prozess-Kennung und letzte Revision (`since`) und arbeitet die
+// verpassten Änderungen der Antwort wie den Strom ab (`resume`), oder es
+// übernimmt einen vollen Stand (`load`).
+//
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
 // als unterwegs. Und wirft `accepted`, weicht der Stand vom Server ab; dann holt
@@ -41,6 +48,10 @@ import {applyDelta, composeDeltas, invertDelta, splitText} from "./text.mjs"
 // Die längste Pause in Millisekunden, nach der Tippen noch zum selben
 // Schritt gehört.
 const TYPING_PAUSE = 1000
+
+// Wie lange in Millisekunden nach einem Verbindungsabbruch Eingaben möglich
+// bleiben.
+const LOCK_AFTER = 30_000
 
 export class Sync {
   #newId
@@ -75,6 +86,8 @@ export class Sync {
   // `null`; weiteres Tippen im selben Ziel ohne Pause und ohne Cursorsprung
   // gehört noch zu ihm.
   #typing = null
+  // Seit wann die Verbindung abgerissen ist, oder `null`, solange sie steht.
+  #offlineSince = null
   #now
 
   // `newId` erzeugt die Kennung jeder neuen eigenen Änderung, `newItemId`
@@ -97,8 +110,12 @@ export class Sync {
   // unterwegs ist; eine Antwort auf sie ignoriert `rejected` danach, und
   // eine spätere Annahme zählt `accepted` als fremde Änderung. Die
   // Verbindung ist neu; ein eigener Cursor wird deshalb erneut gemeldet.
-  // Die offenen Lösch-Hinweise bleiben stehen.
+  // Die offenen Lösch-Hinweise bleiben stehen. Die Verbindung steht danach
+  // wieder. Gibt zurück, ob dabei eigene Eingaben verloren gehen, weil die
+  // Warteschlange nicht leer war.
   load({process, revision, state, connection = null, connections = []}) {
+    const lost = this.#queue.length > 0
+    this.#offlineSince = null
     this.#process = process
     this.#revision = revision
     this.#confirmed = fromWire(state)
@@ -111,6 +128,64 @@ export class Sync {
     this.#typing = null
     this.#cursorUnreported ||= this.#cursor !== null
     this.#refresh()
+    return lost
+  }
+
+  // Prozess-Kennung und Revision des bestätigten Stands, wie ein erneutes
+  // Beitreten sie nennt, um nur die verpassten Änderungen zu bekommen.
+  since() {
+    return {process: this.#process, revision: this.#revision}
+  }
+
+  // Übernimmt die Antwort auf ein erneutes Beitreten mit den verpassten
+  // Änderungen `missed`, jede in der Form, die `accepted` nimmt. Es arbeitet
+  // sie wie den Strom ab; die Änderung, die beim Abbruch unterwegs war,
+  // gilt so als angenommen, wenn sie darunter steht, und geht sonst noch
+  // einmal hinaus. Danach steht die Verbindung wieder: Sie ist neu, mit der
+  // Verbindungs-ID `connection` und allen Verbindungen `connections` (`{id,
+  // editor, cursor}`) auf der Revision `revision`; ein eigener Cursor wird
+  // deshalb erneut gemeldet. Warteschlange, Verlauf und offene
+  // Lösch-Hinweise bleiben.
+  //
+  // Wirft wie `accepted`, wenn die verpassten Änderungen nicht lückenlos an
+  // den bestätigten Stand anschließen, auf ihm nicht gelten oder nicht bis
+  // `revision` reichen; dann muss der Aufrufer einen vollen Stand holen.
+  resume({revision, missed, connection = null, connections = []}) {
+    for (const event of missed) this.accepted(event)
+
+    if (this.#revision !== revision) {
+      throw new Error(`Die verpassten Änderungen enden bei Revision ${this.#revision}, nicht bei ${revision}`)
+    }
+
+    this.#offlineSince = null
+    this.#inFlight = false
+    this.#connection = connection
+    this.#editors = new Map(connections.map(({id, editor}) => [id, editor]))
+    this.#confirmed = connections.reduce(
+      (state, {id, cursor}) => (id === connection ? state : withCursor(state, id, cursor)),
+      {...this.#confirmed, cursors: {}},
+    )
+    this.#cursorUnreported ||= this.#cursor !== null
+    this.#refresh()
+  }
+
+  // Die Verbindung ist abgerissen. Eingaben kommen weiter in die
+  // Warteschlange, bis die Liste nach 30 Sekunden gesperrt ist. Ein weiterer
+  // Abbruch, bevor die Verbindung wieder steht, verlängert die Frist nicht.
+  disconnected() {
+    this.#offlineSince ??= this.#now()
+  }
+
+  // Ob die Liste gesperrt ist, weil die Verbindung seit 30 Sekunden fehlt.
+  locked() {
+    return this.lockDelay() === 0
+  }
+
+  // Die Millisekunden bis zur Sperre, `0`, wenn die Liste gesperrt ist, oder
+  // `null`, solange die Verbindung steht.
+  lockDelay() {
+    if (this.#offlineSince === null) return null
+    return Math.max(0, LOCK_AFTER - (this.#now() - this.#offlineSince))
   }
 
   // Der angezeigte Stand in JSON-Form: der bestätigte Stand mit allen

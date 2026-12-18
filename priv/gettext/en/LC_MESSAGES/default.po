@@ -49,7 +49,7 @@ msgid "Something went wrong!"
 msgstr ""
 
 #: lib/listic_web/components/outline_components.ex:11
-#: lib/listic_web/live/outline_live/show.html.heex:45
+#: lib/listic_web/live/outline_live/show.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Untitled"
 msgstr ""
@@ -60,7 +60,8 @@ msgid "We can't find the internet"
 msgstr ""
 
 #: lib/listic_web/components/core_components.ex:84
-#: lib/listic_web/live/outline_live/show.html.heex:79
+#: lib/listic_web/live/outline_live/show.html.heex:80
+#: lib/listic_web/live/outline_live/show.html.heex:129
 #, elixir-autogen, elixir-format
 msgid "close"
 msgstr ""
@@ -70,7 +71,7 @@ msgstr ""
 msgid "Back to overview"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.ex:73
+#: lib/listic_web/live/outline_live/show.ex:80
 #, elixir-autogen, elixir-format
 msgid "This list does not exist."
 msgstr ""
@@ -95,17 +96,38 @@ msgstr ""
 msgid "Editors of this list"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.html.heex:63
+#: lib/listic_web/live/outline_live/show.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted an empty item"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.html.heex:65
+#: lib/listic_web/live/outline_live/show.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted “%{text}”"
 msgstr ""
 
-#: lib/listic_web/live/outline_live/show.html.heex:74
+#: lib/listic_web/live/outline_live/show.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "Restore"
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.html.heex:51
+#: lib/listic_web/live/outline_live/show.html.heex:63
+#, elixir-autogen, elixir-format
+msgid "Connection lost"
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "The list had to be reloaded. Your last inputs are missing."
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.html.heex:64
+#, elixir-autogen, elixir-format
+msgid "The list is locked until the connection is back."
+msgstr ""
+
+#: lib/listic_web/live/outline_live/show.html.heex:52
+#, elixir-autogen, elixir-format
+msgid "You can keep typing; your changes will be sent once the connection is back."
 msgstr ""

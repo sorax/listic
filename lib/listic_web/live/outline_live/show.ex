@@ -3,15 +3,20 @@ defmodule ListicWeb.OutlineLive.Show do
   Seite einer Liste.
 
   Der LiveView-Prozess ist die Verbindung zum Listen-Prozess
-  (`Listic.Organize.Outline.Server`). Er tritt nicht von sich aus bei: Das Beitreten
-  löst der Hook aus, und den Stand bekommt der Hook als Antwort. Den Baum
+  (`Listic.Organize.Outline.Server`). Das Beitreten löst der Hook aus, und
+  den Stand bekommt der Hook als Antwort. Von sich aus tritt die LiveView nur
+  neu bei, wenn der Strom „veraltet“ meldet oder der Listen-Prozess endet;
+  dann reicht sie den vollen Stand als Ereignis `load` an den Hook. Den Baum
   zeichnet allein der Hook; der Server zeichnet ihn nicht vor.
 
   ## Ereignisse des Hooks
 
-  - `"join"`: tritt der Liste bei. Die Antwort nennt `connection`,
-    `process`, `revision`, alle Verbindungen `connections` mit `id`,
-    `editor` und `cursor` und den vollen Stand `state` in seiner JSON-Form
+  - `"join"`: tritt der Liste bei, nach einem Verbindungsabbruch mit
+    `process` und `revision` des zuletzt bekannten Stands. Die Antwort nennt
+    `connection`, `process`, `revision` und alle Verbindungen `connections`
+    mit `id`, `editor` und `cursor`, dazu entweder die verpassten Änderungen
+    `missed`, jede in der Form eines angenommenen Ereignisses aus dem Strom,
+    oder den vollen Stand `state` in seiner JSON-Form
     (`Listic.Organize.Outline.Sync.State.to_wire/1`).
   - `"submit"`: reicht eine Änderung mit `id`, `process`, `revision` und
     `change` ein. Es gibt keine Antwort; das Ergebnis kommt im Strom.
@@ -25,9 +30,11 @@ defmodule ListicWeb.OutlineLive.Show do
 
   Jede Nachricht des Stroms geht als Ereignis `"stream"` an den Hook, in der
   Reihenfolge, in der der Listen-Prozess sie verarbeitet hat. `"type"` ist
-  `"accepted"`, `"rejected"`, `"stale"`, `"cursor"`, `"joined"` oder `"left"`; die
+  `"accepted"`, `"rejected"`, `"cursor"`, `"joined"` oder `"left"`; die
   übrigen Angaben entsprechen denen des Stroms, mit Zeichenketten als
-  Schlüsseln.
+  Schlüsseln. An der Stelle von „veraltet“ und nach dem Ende des
+  Listen-Prozesses steht `"load"` mit den Angaben einer Antwort auf `"join"`
+  samt vollem Stand `state`.
 
   ## Bearbeiter der Liste
 
@@ -76,24 +83,10 @@ defmodule ListicWeb.OutlineLive.Show do
   end
 
   @impl true
-  def handle_event("join", _params, socket) do
-    {:ok, joined} = Server.join(socket.assigns.outline.id, socket.assigns.current_editor)
-
-    reply = %{
-      "connection" => joined.connection,
-      "process" => joined.process,
-      "revision" => joined.revision,
-      "connections" => Enum.map(joined.connections, &connection_to_wire/1),
-      "state" => State.to_wire(joined.state)
-    }
-
-    connections = Map.new(joined.connections, &{&1.id, &1.editor})
-
-    {:reply, reply,
-     socket
-     |> assign(:server, joined.server)
-     |> assign(:connections, connections)
-     |> stream(:editors, editors(connections, socket.assigns.current_editor), reset: true)}
+  def handle_event("join", params, socket) do
+    since = [process: params["process"], revision: params["revision"]]
+    {reply, socket} = join(socket, since)
+    {:reply, reply, socket}
   end
 
   def handle_event("submit", params, %{assigns: %{server: server}} = socket) do
@@ -140,14 +133,63 @@ defmodule ListicWeb.OutlineLive.Show do
     [current_editor | others]
   end
 
+  # Tritt dem Listen-Prozess bei, überwacht ihn und gibt die Antwort in
+  # JSON-Form zurück: mit den verpassten Änderungen `missed` oder dem vollen
+  # Stand `state`.
+  defp join(socket, since) do
+    {:ok, joined} = Server.join(socket.assigns.outline.id, socket.assigns.current_editor, since)
+
+    if monitor = socket.assigns[:server_monitor], do: Process.demonitor(monitor, [:flush])
+
+    reply =
+      Map.merge(
+        %{
+          "connection" => joined.connection,
+          "process" => joined.process,
+          "revision" => joined.revision,
+          "connections" => Enum.map(joined.connections, &connection_to_wire/1)
+        },
+        catch_up_to_wire(joined)
+      )
+
+    connections = Map.new(joined.connections, &{&1.id, &1.editor})
+
+    {reply,
+     socket
+     |> assign(:server, joined.server)
+     |> assign(:server_monitor, Process.monitor(joined.server))
+     |> assign(:connections, connections)
+     |> stream(:editors, editors(connections, socket.assigns.current_editor), reset: true)}
+  end
+
+  defp catch_up_to_wire(%{missed: missed}),
+    do: %{"missed" => Enum.map(missed, &event_to_wire({:accepted, &1}))}
+
+  defp catch_up_to_wire(%{state: state}), do: %{"state" => State.to_wire(state)}
+
+  # Meldet der Strom „veraltet“ oder endet der Listen-Prozess, tritt die
+  # LiveView selbst neu bei und reicht den vollen Stand als Ereignis `load`
+  # an den Hook.
+  defp reload(socket) do
+    {reply, socket} = join(socket, [])
+    push_event(socket, "stream", Map.put(reply, "type", "load"))
+  end
+
   # Der Strom des Listen-Prozesses geht in unveränderter Reihenfolge an den
   # Hook.
   @impl true
+  def handle_info({Server, _outline_id, :stale}, socket), do: {:noreply, reload(socket)}
+
   def handle_info({Server, _outline_id, event}, socket) do
     {:noreply,
      socket
      |> track_connections(event)
      |> push_event("stream", event_to_wire(event))}
+  end
+
+  def handle_info({:DOWN, monitor, :process, _server, _reason}, socket)
+      when monitor == socket.assigns.server_monitor do
+    {:noreply, reload(socket)}
   end
 
   defp track_connections(socket, {:joined, connection}) do
@@ -193,8 +235,6 @@ defmodule ListicWeb.OutlineLive.Show do
   defp event_to_wire({:rejected, rejected}) do
     %{"type" => "rejected", "id" => rejected.id, "reason" => Atom.to_string(rejected.reason)}
   end
-
-  defp event_to_wire(:stale), do: %{"type" => "stale"}
 
   defp event_to_wire({:cursor, cursor}) do
     %{

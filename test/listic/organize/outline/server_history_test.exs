@@ -9,6 +9,7 @@ defmodule Listic.Organize.Outline.ServerHistoryTest do
   alias Listic.Organize
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
+  @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
 
   setup do
     previous = Application.get_env(:listic, Listic.Organize.Outline.Server)
@@ -33,5 +34,19 @@ defmodule Listic.Organize.Outline.ServerHistoryTest do
 
     submit(alice, "k3", 1, insert("title", 0, "c"))
     assert {:accepted, %{revision: 2, id: "k3"}} = next_event(alice)
+  end
+
+  test "reicht der Verlauf nicht bis zur genannten Revision zurück, bringt ein Beitreten den vollen Stand" do
+    outline = Organize.create_outline!()
+    alice = connect(outline.id, @alice)
+
+    submit(alice, "k1", 0, insert("title", 0, "a"))
+    assert {:accepted, %{revision: 1}} = next_event(alice)
+
+    rejoined = connect(outline.id, @bob, process: alice.joined.process, revision: 0)
+
+    refute Map.has_key?(rejoined.joined, :missed)
+    assert rejoined.joined.revision == 1
+    assert rejoined.joined.state.title == "a"
   end
 end

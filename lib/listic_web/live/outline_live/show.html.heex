@@ -36,9 +36,59 @@
     </ul>
   </div>
 
+  <%!-- Der Hook blendet diese Hinweise ein und aus, auch ohne Verbindung
+       zum Server; deshalb stehen sie schon im Dokument und LiveView lässt
+       sie unangetastet. --%>
+  <div id="connection-status" phx-update="ignore" class="mt-6 space-y-2">
+    <p
+      id="connection-lost"
+      role="status"
+      hidden
+      class="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100"
+    >
+      <.icon name="hero-signal-slash-mini" class="size-4 shrink-0" />
+      <span>
+        <strong class="font-medium">{gettext("Connection lost")}</strong>
+        {gettext("You can keep typing; your changes will be sent once the connection is back.")}
+      </span>
+    </p>
+    <p
+      id="connection-locked"
+      role="alert"
+      hidden
+      class="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-100"
+    >
+      <.icon name="hero-lock-closed-mini" class="size-4 shrink-0" />
+      <span>
+        <strong class="font-medium">{gettext("Connection lost")}</strong>
+        {gettext("The list is locked until the connection is back.")}
+      </span>
+    </p>
+    <div
+      id="inputs-lost"
+      role="alert"
+      hidden
+      class="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white py-2 pr-2 pl-3 text-sm text-zinc-700 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+    >
+      <.icon name="hero-exclamation-triangle-mini" class="size-4 shrink-0 text-amber-500" />
+      <p class="min-w-0 flex-1">
+        {gettext("The list had to be reloaded. Your last inputs are missing.")}
+      </p>
+      <button
+        id="dismiss-inputs-lost"
+        type="button"
+        aria-label={gettext("close")}
+        phx-click={JS.set_attribute({"hidden", ""}, to: "#inputs-lost")}
+        class="shrink-0 rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+      >
+        <.icon name="hero-x-mark-mini" class="size-4" />
+      </button>
+    </div>
+  </div>
+
   <div
     id="outline"
-    class="relative mt-6"
+    class="relative mt-6 transition-opacity inert:opacity-50"
     phx-hook="Outline"
     phx-update="ignore"
     data-outline-id={@outline.id}
