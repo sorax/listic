@@ -959,11 +959,11 @@ describe("teilweise angenommene Schritte", () => {
 })
 
 describe("Aufwand einer fremden Änderung im Verlauf", () => {
-  // Gemessen wird die Zeit je fremder Änderung bei 300 Einträgen und 1000
-  // Schritten: Anlegen mit Enter, jedes fünfte Mal mit Tab unter den Eintrag
-  // davor eingerückt. Durch den Verlauf braucht eine fremde Änderung damit
-  // rund eine Millisekunde; eine Kopie des Stands je Änderung im Verlauf
-  // kostete ein Vielfaches der Schranke.
+  // Gemessen wird die Rechenzeit je fremder Änderung bei 300 Einträgen und
+  // 1000 Schritten: Anlegen mit Enter, jedes fünfte Mal mit Tab unter den
+  // Eintrag davor eingerückt. Durch den Verlauf braucht eine fremde Änderung
+  // damit lokal rund eineinhalb Millisekunden, in der CI bis zu zehn; eine
+  // Kopie des Stands je Änderung im Verlauf kostete schon lokal rund 50.
   function longHistory() {
     const items = Array.from({length: 300}, (_, index) => ({id: uuid(100_000 + index), text: `Eintrag ${index}`}))
     const {sync} = loaded(items)
@@ -985,14 +985,16 @@ describe("Aufwand einer fremden Änderung im Verlauf", () => {
     return {sync, created}
   }
 
-  // Der Median der Zeit je fremder Änderung aus `change(index)` über 21
-  // fremde Änderungen ab Revision 1201.
+  // Der Median der Rechenzeit in Millisekunden je fremder Änderung aus
+  // `change(index)` über 21 fremde Änderungen ab Revision 1201. Rechenzeit
+  // statt Uhrzeit, weil `node --test` die Testdateien parallel ausführt.
   function medianTime(sync, change) {
     const times = []
     for (let index = 0; index < 21; index++) {
-      const start = performance.now()
+      const start = process.cpuUsage()
       foreign(sync, 1201 + index, change(index))
-      times.push(performance.now() - start)
+      const {user, system} = process.cpuUsage(start)
+      times.push((user + system) / 1000)
     }
 
     return times.toSorted((one, other) => one - other)[10]
@@ -1002,7 +1004,7 @@ describe("Aufwand einer fremden Änderung im Verlauf", () => {
     const {sync} = longHistory()
 
     const median = medianTime(sync, (index) => textChange(uuid(100_000 + (index % 5)), [{insert: "x"}]))
-    assert.ok(median < 10, `Median ${median.toFixed(1)} ms je fremder Änderung`)
+    assert.ok(median < 25, `Median ${median.toFixed(1)} ms je fremder Änderung`)
   })
 
   // Jedes fremde Abhaken lässt hier das Löschen als Umkehrung eines frühen
@@ -1013,6 +1015,6 @@ describe("Aufwand einer fremden Änderung im Verlauf", () => {
     const median = medianTime(sync, (index) => ({type: "check", item: created[index], value: true}))
     assert.equal(sync.undo(), true)
     assert.equal(drain(sync).at(-1).item, created.at(-1))
-    assert.ok(median < 10, `Median ${median.toFixed(1)} ms je fremder Änderung`)
+    assert.ok(median < 25, `Median ${median.toFixed(1)} ms je fremder Änderung`)
   })
 })
