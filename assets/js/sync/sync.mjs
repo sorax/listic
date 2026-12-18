@@ -34,15 +34,7 @@ import {
   transformCursor,
   wellFormed,
 } from "./core.mjs"
-import {
-  TITLE,
-  firstVisible,
-  fromWire,
-  isDeleted,
-  itemAbove,
-  textOf,
-  toWire,
-} from "./state.mjs"
+import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
 import {Shape} from "./shape.mjs"
 import {applyDelta, composeDeltas, invertDelta, splitText} from "./text.mjs"
 
