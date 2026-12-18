@@ -118,7 +118,7 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
     end)
   end
 
-  test "eine Einreichung mit fremder Prozess-Kennung ergibt „veraltet“ im Strom",
+  test "auf eine Einreichung mit fremder Prozess-Kennung tritt die Seite neu bei und reicht den vollen Stand an den Hook",
        %{conn: conn, outline: outline, item: item} do
     conn
     |> visit(~p"/listen/#{outline.id}")
@@ -126,7 +126,7 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
       join(view)
       submit_hook(view, "p-1", Ecto.UUID.generate(), 0, insert(item, 0, "Milch"))
 
-      assert next_push(view) == %{"type" => "stale"}
+      assert %{"type" => "load", "state" => %{"items" => [_item]}} = next_push(view)
     end)
   end
 
@@ -294,7 +294,7 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
     end)
   end
 
-  test "eine Cursor-Meldung mit fremder Prozess-Kennung ergibt „veraltet“ im Strom",
+  test "auf eine Cursor-Meldung mit fremder Prozess-Kennung tritt die Seite neu bei und reicht den vollen Stand an den Hook",
        %{conn: conn, outline: outline} do
     conn
     |> visit(~p"/listen/#{outline.id}")
@@ -307,7 +307,7 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
         "cursor" => nil
       })
 
-      assert next_push(view) == %{"type" => "stale"}
+      assert %{"type" => "load", "state" => %{"items" => [_item]}} = next_push(view)
     end)
   end
 
