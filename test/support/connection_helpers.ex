@@ -20,15 +20,16 @@ defmodule Listic.ConnectionHelpers do
 
   @doc """
   Startet eine Verbindung, die der Liste beitritt, und erlaubt dem
-  Listen-Prozess die Datenbankverbindung des Tests.
+  Listen-Prozess die Datenbankverbindung des Tests. `since` nennt wahlweise
+  Prozess-Kennung und letzte bekannte Revision (`Server.join/3`).
   """
-  def connect(outline_id, editor) do
+  def connect(outline_id, editor, since \\ []) do
     test = self()
 
     pid =
       start_supervised!(
         Supervisor.child_spec(
-          {Task, fn -> run_connection(test, outline_id, editor) end},
+          {Task, fn -> run_connection(test, outline_id, editor, since) end},
           id: make_ref()
         )
       )
@@ -58,11 +59,11 @@ defmodule Listic.ConnectionHelpers do
     end)
   end
 
-  defp run_connection(test, outline_id, editor) do
+  defp run_connection(test, outline_id, editor, since) do
     # Beim Beitreten lädt die Verbindung den Stand über die
     # Datenbankverbindung des Tests.
     Process.put(:"$callers", [test])
-    {:ok, joined} = Server.join(outline_id, editor)
+    {:ok, joined} = Server.join(outline_id, editor, since)
     send(test, {:joined, self(), joined})
     relay(test, joined.server)
   end

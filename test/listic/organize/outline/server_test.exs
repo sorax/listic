@@ -91,7 +91,7 @@ defmodule Listic.Organize.Outline.ServerTest do
       :sys.suspend(server)
       :erlang.trace(server, true, [:receive])
       joining = Task.async(fn -> Server.join(outline.id, @bob) end)
-      assert_receive {:trace, ^server, :receive, {:"$gen_call", _from, {:join, @bob}}}
+      assert_receive {:trace, ^server, :receive, {:"$gen_call", _from, {:join, @bob, _since}}}
       GenServer.stop(server)
 
       assert {:ok, joined} = Task.await(joining)
