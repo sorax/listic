@@ -5,6 +5,12 @@ This is a web application written using the Phoenix web framework.
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use the already included and available `:req` (`Req`) library for HTTP requests, **avoid** `:httpoison`, `:tesla`, and `:httpc`. Req is included by default and is the preferred HTTP client for Phoenix apps
 
+### Listic conventions
+
+- A LiveView's markup lives in a `.html.heex` file beside its module, with the same base name (`show.ex` and `show.html.heex`). The module holds only Elixir and has no `render/1`.
+- A function component keeps its markup inline as `~H` in a component module under `lib/listic_web/components/`. Components that show an outline go in `ListicWeb.OutlineComponents`.
+- `Listic.Organize` is the Ash domain for everything editors work on together. Code that serves only outlines lives under `Listic.Organize.Outline` (`Server`, `Supervisor`, `Store`, `Sync`), with its tests under `test/listic/organize/outline/`. Only what every kind of shared work needs, like `Listic.Editor`, sits directly under `Listic`.
+
 ### Phoenix v1.8 guidelines
 
 - **Always** begin your LiveView templates with `<Layouts.app flash={@flash} ...>` which wraps all inner content
