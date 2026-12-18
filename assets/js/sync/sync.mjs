@@ -15,8 +15,11 @@
 // Umkehrung; zusammenhängendes Tippen im selben Ziel ohne Pause von mehr als
 // einer Sekunde und ohne Cursorsprung bleibt ein Schritt. Rückgängig und
 // Wiederholen reichen die Änderungen eines Schritts als gewöhnliche neue ein,
-// und deren Umkehrung wird der Gegenschritt. Fremde Änderungen werden durch
-// beide Stapel nachgezogen; ein voller Stand leert den Verlauf.
+// und deren Umkehrung wird der Gegenschritt; lehnt der Server eine davon ab,
+// gehen die übrigen nicht mehr hinaus, und der Gegenschritt enthält nur das
+// Angenommene. Fremde Änderungen werden durch beide Stapel nachgezogen, und
+// ein Schritt, der eine fremde Änderung überschreiben würde, entfällt; ein
+// voller Stand leert den Verlauf.
 //
 // Der Aufrufer, der Hook, schuldet dem Modul zweierlei: Was `nextSubmission`
 // und `nextCursorReport` liefern, schickt er ab, denn der Aufruf markiert es
@@ -25,20 +28,15 @@
 // `load`.
 
 import {
+  applyAnyway,
   applyChange,
-  applyMergeAnyway,
-  applySplitToDeleted,
-  applyTextToDeleted,
   transform,
   transformCursor,
   wellFormed,
 } from "./core.mjs"
 import {TITLE, firstVisible, fromWire, isDeleted, itemAbove, textOf, toWire} from "./state.mjs"
-import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
-
-// Gründe, aus denen ein wartendes Verschmelzen in der Anzeige trotzdem gilt
-// (`#refresh`).
-const ANYWAY = ["has_children", "not_above"]
+import {Shape} from "./shape.mjs"
+import {applyDelta, composeDeltas, invertDelta, splitText} from "./text.mjs"
 
 // Die längste Pause in Millisekunden, nach der Tippen noch zum selben
 // Schritt gehört.
@@ -66,11 +64,11 @@ export class Sync {
   // Der Verlauf: die rückgängig machbaren und die wiederholbaren Schritte,
   // der jüngste zuletzt. Ein Schritt `{changes, owners}` hält die Änderungen,
   // die Rückgängig oder Wiederholen der Reihe nach einreicht, und je Änderung
-  // die Kennung der wartenden eigenen Änderung, deren Umkehrung sie ist, oder
-  // `null`. Ein Tipp-Schritt, dessen Tippen in mehreren Einreichungen
-  // hinausgeht, hält je Einreichung eine Änderung. Der jüngste Schritt ist
-  // auf dem angezeigten Stand formuliert, jeder ältere auf dem Stand, den der
-  // nächstjüngere hinterlässt.
+  // die Kennung der eigenen Änderung, deren Umkehrung sie ist, auch einer aus
+  // Rückgängig oder Wiederholen. Ein Tipp-Schritt, dessen Tippen in mehreren
+  // Einreichungen hinausgeht, hält je Einreichung eine Änderung. Der jüngste
+  // Schritt ist auf dem angezeigten Stand formuliert, jeder ältere auf dem
+  // Stand, den der nächstjüngere hinterlässt.
   #undoable = []
   #redoable = []
   // Das Tippen, das den jüngsten Schritt bildet, `{step, target, at}`, oder
@@ -299,7 +297,8 @@ export class Sync {
   //
   // Die fremde Änderung geht danach in der Fassung, die nach allen wartenden
   // gilt, getrennt durch die rückgängig machbaren und die wiederholbaren
-  // Schritte, jeweils vom jüngsten zum ältesten.
+  // Schritte, jeweils vom jüngsten zum ältesten. Ein Schritt, der sie
+  // überschreiben würde, entfällt (`#passThroughHistory`).
   //
   // Löscht eine fremde Änderung den Zweig mit dem eigenen Cursor, entsteht
   // ein Lösch-Hinweis mit dem Namen des Absenders `sender` (`{connection,
@@ -329,8 +328,6 @@ export class Sync {
       this.#refresh()
     } else {
       const {foreign: after, detour} = this.#passThroughQueue(change)
-      passThroughSteps([after, ...detour], this.#undoable)
-      passThroughSteps([after, ...detour], this.#redoable)
 
       if (this.#cursor) {
         this.#cursor = transformCursor(this.#cursor, after, before)
@@ -340,6 +337,7 @@ export class Sync {
 
       const cursor = this.#cursor
       this.#refresh()
+      this.#passThroughHistory([after, ...detour], before)
       if (
         cursor !== null &&
         transformCursor(cursor, after, this.#display) === null &&
@@ -387,21 +385,26 @@ export class Sync {
   // hinaus. Eine Ablehnung mit einer anderen Kennung, etwa für eine
   // Einreichung, die ein voller Stand verworfen hat, wird ignoriert.
   //
-  // War sie eine gewöhnliche eigene Änderung, verschwindet ihre Umkehrung
-  // aus dem Verlauf, und ein Schritt, der nur aus ihr bestand, mit ihr. Von
-  // einem Tipp-Schritt, dessen übriges Tippen angenommen ist oder noch
-  // wartet, bleibt dieses Tippen. Ältere Schritte bleiben, wie sie sind, weil
-  // sie nie gegolten hat. Jüngere Schritte und die wiederholbaren sind mit ihr
-  // formuliert und werden wie die wartenden Änderungen ohne sie formuliert
-  // (`#withdraw`). Gehört sie zu einem Rückgängig oder Wiederholen, bleibt
-  // der Verlauf, wie er ist.
+  // Ihre Umkehrung verschwindet aus dem Verlauf (`#forget`), und ein
+  // Schritt, der nur aus ihr bestand, mit ihr. Von einem Tipp-Schritt, dessen
+  // übriges Tippen angenommen ist oder noch wartet, bleibt dieses Tippen.
+  //
+  // Gehört sie zu einem Rückgängig oder Wiederholen, gehen die übrigen
+  // Änderungen dieses Schritts nicht mehr hinaus und verschwinden ebenso.
+  // Was davor angenommen wurde, bleibt bestehen und bildet allein den
+  // Gegenschritt; wurde nichts angenommen, entfällt er.
   rejected({id}) {
     if (this.#queue[0]?.id !== id) return
 
     const entry = this.#queue.shift()
     this.#inFlight = false
-    const inverse = this.#withdraw(entry)
-    this.#forget(entry.id, inverse)
+    this.#forget(entry.id, this.#withdraw(entry))
+
+    while (entry.replay && this.#queue[0]?.replay === entry.replay) {
+      const rest = this.#queue.shift()
+      this.#forget(rest.id, this.#withdraw(rest))
+    }
+
     this.#refresh()
   }
 
@@ -481,8 +484,10 @@ export class Sync {
   }
 
   // Reicht die Änderungen des jüngsten Schritts aus `from` ein und legt
-  // ihre Umkehrung als Schritt auf `to`. Aufeinanderfolgende Text-Änderungen,
-  // etwa die eines Tipp-Schritts, gehen als eine hinaus. Der eigene Cursor
+  // ihre Umkehrung als Schritt auf `to`, je Änderung mit der Kennung ihrer
+  // Einreichung; die Einreichungen tragen den Schritt als gemeinsame Marke
+  // `replay` (`rejected`). Aufeinanderfolgende Text-Änderungen, etwa die
+  // eines Tipp-Schritts, gehen als eine hinaus. Der eigene Cursor
   // steht danach bei Text an der Stelle der Änderung; sonst wird er an den
   // Änderungen umgerechnet und rückt, wenn sein Eintrag verschwindet, wie
   // nach eigenem Löschen nach oben.
@@ -491,25 +496,44 @@ export class Sync {
     if (!step) return false
 
     this.#typing = null
-    const counter = []
+    const counter = {changes: [], owners: []}
 
     for (const change of composeTextRuns(step.changes)) {
+      const id = this.#newId()
       const before = this.#display
       const inverse = inverseOf(change, before, this.#newItemId)
-      if (inverse) counter.unshift(...inverse)
+      if (inverse) {
+        counter.changes.unshift(...inverse)
+        counter.owners.unshift(...inverse.map(() => id))
+      }
 
       const cursor = this.#cursor
       if (change.type === "text") this.#cursor = endOfText(change)
       else if (cursor) this.#cursor = transformCursor(cursor, change, before)
 
-      this.#queue.push({id: this.#newId(), change, replay: true})
+      this.#queue.push({id, change, replay: step})
       this.#refresh()
       if (cursor && this.#cursor === null && change.type === "delete") this.#placeAfterDelete(before, change.item)
     }
 
-    if (counter.length > 0) to.push({changes: counter, owners: counter.map(() => null)})
+    if (counter.changes.length > 0) to.push(counter)
     this.#cursorUnreported = true
     return true
+  }
+
+  // Führt eine fremde Änderung samt Umweg (`changes`), formuliert auf dem
+  // bisher angezeigten Stand `before`, getrennt durch die rückgängig
+  // machbaren und die wiederholbaren Schritte, jeweils vom jüngsten zum
+  // ältesten. Ein Schritt, der die fremde Änderung überschreiben würde
+  // (`overwrites`), entfällt; die älteren werden dabei nachgezogen, als wäre
+  // er rückgängig gemacht und gleich wiederholt worden (`passThroughSteps`).
+  #passThroughHistory(changes, before) {
+    const newItemId = this.#newItemId
+    const undoable = passThroughSteps(changes, this.#undoable, {shape: new Shape(before), newItemId})
+    const redoable = passThroughSteps(changes, this.#redoable, {shape: new Shape(before), newItemId})
+    this.#undoable = this.#undoable.filter((step) => !undoable.has(step))
+    this.#redoable = this.#redoable.filter((step) => !redoable.has(step))
+    if (this.#typing && !this.#undoable.includes(this.#typing.step)) this.#typing = null
   }
 
   // Reiht eine neue eigene Änderung, die kein Tippen ist, als eigene
@@ -701,34 +725,41 @@ export class Sync {
     return inverse
   }
 
-  // Nimmt die Änderungen, die die abgelehnte Änderung mit der Kennung
-  // `owner` umkehren, aus den rückgängig machbaren Schritten; ein Schritt ohne
-  // Änderungen entfällt. Weil sie zuletzt in ihre Einreichung einging, folgen
-  // sie im Verlauf aufeinander. Die Änderungen nach ihnen, auch im selben
-  // Tipp-Schritt, und die wiederholbaren Schritte werden an der Umkehrung
-  // `inverse` der Änderung nachgezogen, wie an einer fremden Änderung;
-  // `inverse` ist auf dem bisher angezeigten Stand formuliert. Die Änderungen
-  // vor ihnen sind auf dem Stand formuliert, den sie hinterlassen, also schon
-  // ohne die abgelehnte. Steht keine solche Änderung mehr im Verlauf, etwa
-  // weil ihr Schritt schon rückgängig gemacht ist, bleibt alles, wie es ist.
+  // Nimmt die Änderungen, die die zurückgezogene eigene Änderung mit der
+  // Kennung `owner` umkehren, aus beiden Stapeln; ein Schritt ohne Änderungen
+  // entfällt. Weil sie zuletzt in ihre Einreichung einging, folgen sie im
+  // Verlauf aufeinander. Die Änderungen vor ihnen im Stapel, auch im selben
+  // Schritt, und der ganze andere Stapel werden an der Umkehrung `inverse`
+  // der Änderung nachgezogen, wie an einer fremden Änderung; `inverse` ist
+  // auf dem bisher angezeigten Stand formuliert. Die Änderungen nach ihnen
+  // sind auf dem Stand formuliert, den sie hinterlassen, also schon ohne die
+  // zurückgezogene. Steht keine solche Änderung mehr im Verlauf, etwa weil
+  // ihr Schritt schon rückgängig gemacht ist oder entfallen ist, werden beide
+  // Stapel ganz nachgezogen.
   #forget(owner, inverse) {
     const owned = (step) => step.owners.includes(owner)
-    if (!this.#undoable.some(owned)) return
 
     if (inverse !== null) {
-      passThroughSteps([inverse], this.#undoable, owner)
-      passThroughSteps([inverse], this.#redoable)
+      passThroughSteps([inverse], this.#undoable, {until: owner})
+      passThroughSteps([inverse], this.#redoable, {until: owner})
     }
 
     if (this.#typing && owned(this.#typing.step)) this.#typing = null
 
-    for (const step of this.#undoable.filter(owned)) {
-      const kept = step.owners.map((other) => other !== owner)
-      step.changes = step.changes.filter((_, index) => kept[index])
-      step.owners = step.owners.filter((_, index) => kept[index])
-    }
+    const without = (steps) =>
+      steps
+        .map((step) => {
+          if (!owned(step)) return step
+          const kept = step.owners.map((other) => other !== owner)
+          return {
+            changes: step.changes.filter((_, index) => kept[index]),
+            owners: step.owners.filter((_, index) => kept[index]),
+          }
+        })
+        .filter((step) => step.changes.length > 0)
 
-    this.#undoable = this.#undoable.filter((step) => step.changes.length > 0)
+    this.#undoable = without(this.#undoable)
+    this.#redoable = without(this.#redoable)
   }
 
   // Die Umkehrung einer abgelehnten eigenen Änderung auf dem bestätigten
@@ -773,15 +804,7 @@ export class Sync {
   // hält `counts` fest (`#passThroughQueue`).
   #refresh() {
     this.#display = this.#queue.reduce((state, entry) => {
-      let result = applyChange(state, entry.change)
-      if (!result.ok && result.error === "deleted_item" && entry.change.type === "text") {
-        result = applyTextToDeleted(state, entry.change)
-      } else if (!result.ok && result.error === "deleted_item" && entry.change.type === "split") {
-        result = applySplitToDeleted(state, entry.change)
-      } else if (!result.ok && ANYWAY.includes(result.error) && entry.change.type === "merge") {
-        result = applyMergeAnyway(state, entry.change)
-      }
-
+      const result = applyAnyway(state, entry.change)
       entry.applies = result.ok
       entry.counts ??= result.ok
       return result.ok ? result.state : state
@@ -865,21 +888,188 @@ function samePlace(one, other) {
 // Sie gehen vom jüngsten Schritt zum ältesten und innerhalb eines Schritts in
 // der Reihenfolge des Einreichens, mit `until` nur bis vor die erste
 // Änderung, die zu dieser Kennung gehört.
-function passThroughSteps(changes, steps, until = undefined) {
+//
+// Ist `shape` die Gestalt des Stands, auf dem der jüngste Schritt vor dem
+// Nachziehen formuliert ist, entfällt jeder Schritt, der die erste der
+// Änderungen überschreiben würde (`overwrites`); zurück kommen die
+// entfallenen Schritte, sonst keine. Die Gestalt nimmt dazu jeden Schritt
+// auf, der bleibt, so dass sie stets den Stand zeigt, auf dem der nächste
+// formuliert ist; ein Stand je Änderung kostete dagegen eine Kopie aller
+// Einträge, und das bei jeder fremden Änderung für den ganzen Verlauf.
+//
+// Die ursprüngliche Änderung eines entfallenen Schritts bleibt bestehen; die
+// älteren Schritte sind aber so formuliert, als wäre sie zurückgenommen. Sie
+// werden deshalb zuerst an der Umkehrung der entfallenen Umkehrung
+// nachgezogen, als wäre der Schritt vor der fremden Änderung rückgängig
+// gemacht und gleich wiederholt worden, und erst danach an den Änderungen.
+// Die Gestalt und die Änderungen bleiben dafür auf dem Stand vor dem
+// entfallenen Schritt, in dem seine ursprüngliche Änderung weiter besteht;
+// an ihm wird auch geprüft, ob ein älterer Schritt entfällt. Jedes Löschen
+// in der Umkehrung bekommt eine frische Ersatz-ID von `newItemId`.
+function passThroughSteps(changes, steps, {until, shape, newItemId} = {}) {
+  const dropped = new Set()
   let current = changes
+  // Die Umkehrungen der Umkehrungen entfallener Schritte, formuliert auf dem
+  // Stand, auf dem der nächste Schritt formuliert ist.
+  let redo = []
 
   for (const step of steps.toReversed()) {
-    for (const [index, change] of step.changes.entries()) {
-      if (until !== undefined && step.owners[index] === until) return
+    const ahead = current
+    const fork = shape?.fork()
+    const inverses = []
+    let overwriting = false
 
-      let after = change
-      current = current.map((other) => {
-        const [otherAfter, changeAfter] = transform(other, after)
-        after = changeAfter
-        return otherAfter
-      })
-      step.changes[index] = after
+    for (const [index, change] of step.changes.entries()) {
+      if (until !== undefined && step.owners[index] === until) return dropped
+
+      const [redoAfter, own] = passThrough(redo, change)
+      redo = redoAfter
+
+      if (fork) {
+        overwriting ||= overwrites(own, current[0], fork)
+        inverses.push(applyInverted(fork, own))
+      }
+
+      const [currentAfter, ownAfter] = passThrough(current, own)
+      current = currentAfter
+      step.changes[index] = ownAfter
     }
+
+    if (overwriting) {
+      dropped.add(step)
+      current = ahead
+      const made = inverses.map((inverse) => inverse(newItemId))
+      redo = [...redo, ...made.toReversed().flat()]
+    } else {
+      fork?.commit()
+    }
+  }
+
+  return dropped
+}
+
+// Zieht die Änderung `change` an den Änderungen `changes` nach, die der Reihe
+// nach auf demselben Stand wie sie gelten. Gibt die Änderungen in der Fassung
+// nach ihr und sie in der Fassung nach den Änderungen zurück.
+function passThrough(changes, change) {
+  let after = change
+  const others = changes.map((other) => {
+    const [otherAfter, changeAfter] = transform(other, after)
+    after = changeAfter
+    return otherAfter
+  })
+  return [others, after]
+}
+
+// Wendet eine Änderung wie `applyAnyway` auf die Gestalt an und gibt eine
+// Funktion zurück, die aus einer Quelle frischer Ersatz-IDs ihre Umkehrung
+// bildet wie `inverseChanges`: die Änderungen, die sie auf dem Stand danach
+// zurücknehmen. Die Umkehrung steht fest, sobald die Änderung angewendet ist;
+// nur die Ersatz-ID eines Löschens entsteht erst beim Aufruf. Gilt die
+// Änderung nicht oder wäre die Umkehrung nicht richtig aufgebaut, ist die
+// Umkehrung leer.
+function applyInverted(shape, change) {
+  const texts = change.type === "text" ? change.edits.map(({target}) => shape.text(target)) : null
+  const before = typeof change.item === "string" ? shape.item(change.item) : undefined
+  const place = before && (change.type === "move" || change.type === "merge") ? shape.placeOf(change.item) : null
+
+  if (!shape.apply(change)) return () => []
+
+  const valid = (changes) => (changes.every(wellFormed) ? changes : [])
+  let inverse
+
+  switch (change.type) {
+    case "text": {
+      const edits = change.edits.map(({target, delta}, index) => ({target, delta: invertDelta(delta, texts[index])}))
+      inverse = [{type: "text", edits}]
+      break
+    }
+    case "create":
+    case "restore":
+      return (newItemId) => valid([{type: "delete", item: change.item, replacement: newItemId()}])
+    case "delete":
+      inverse = [{type: "restore", item: change.item}]
+      break
+    case "check":
+      inverse = [{type: "check", item: change.item, value: before.checked}]
+      break
+    case "move":
+      inverse = [{type: "move", item: change.item, ...place}]
+      break
+    case "split":
+      inverse = [{type: "merge", item: change.new_item, target: change.item, position: change.position}]
+      break
+    case "merge":
+      inverse = unmergeOn(change, shape, place, before.checked)
+      break
+  }
+
+  const changes = valid(inverse)
+  return () => changes
+}
+
+// Die Umkehrung eines Verschmelzens wie `unmerge`, auf der Gestalt danach:
+// Teilen an der früheren Stelle mit der früheren ID; legt das Teilen den
+// Eintrag woanders hin als an seinen früheren Platz `place`, folgt ein
+// Verschieben dorthin, und war er abgehakt, ein Abhaken.
+function unmergeOn({item, target, position}, shape, place, checked) {
+  const split = {type: "split", item: target, position, new_item: item}
+  const changes = [split]
+
+  if (splitText(shape.text(target), position).ok) {
+    const resplit = shape.visibleChildren(target)
+      ? {parent: target, after: null}
+      : {parent: shape.item(target).parent, after: target}
+    if (!samePlace(resplit, place)) changes.push({type: "move", item, ...place})
+  }
+
+  if (checked) changes.push({type: "check", item, value: true})
+  return changes
+}
+
+// Ob die eigene Änderung `own` aus einem Schritt die fremde Änderung
+// `foreign` überschreiben würde; beide sind auf dem Stand mit der Gestalt
+// `shape` formuliert:
+//
+// - Löschen, wenn die fremde den Eintrag oder einen darunter ändert, dorthin
+//   verschiebt oder dort anlegt.
+// - Verschieben, wenn die fremde denselben Eintrag verschiebt.
+// - Abhaken, wenn die fremde denselben Eintrag umhakt.
+// - Verschmelzen, wenn die fremde den Eintrag, der dabei verschwindet,
+//   umhakt oder verschiebt. Fremder Text darin bleibt beim Verschmelzen
+//   erhalten.
+function overwrites(own, foreign, shape) {
+  switch (own.type) {
+    case "delete":
+      return touchesBranch(foreign, own.item, shape)
+    case "move":
+      return foreign.type === "move" && foreign.item === own.item
+    case "check":
+      return foreign.type === "check" && foreign.item === own.item
+    case "merge":
+      return (foreign.type === "move" || foreign.type === "check") && foreign.item === own.item
+    default:
+      return false
+  }
+}
+
+// Ob eine Änderung den Eintrag `item` oder einen Eintrag darunter in der
+// Gestalt `shape` ändert, einen Eintrag dorthin verschiebt oder dort anlegt.
+// Text ohne Wirkung zählt nicht.
+function touchesBranch(change, item, shape) {
+  const inBranch = (id) => id !== null && id !== TITLE && shape.has(id) && shape.selfAndAncestors(id).includes(item)
+
+  switch (change.type) {
+    case "text":
+      return change.edits.some(({target, delta}) => inBranch(target) && delta.some((op) => !("retain" in op)))
+    case "create":
+      return inBranch(change.parent)
+    case "move":
+      return inBranch(change.item) || inBranch(change.parent)
+    case "merge":
+      return inBranch(change.item) || inBranch(change.target)
+    default:
+      return inBranch(change.item)
   }
 }
 
