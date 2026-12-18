@@ -6,7 +6,7 @@ defmodule Listic.OutlineServerHistoryTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
+  alias Listic.Organize
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
 
@@ -22,7 +22,7 @@ defmodule Listic.OutlineServerHistoryTest do
   end
 
   test "reicht der Verlauf nicht bis zur genannten Revision zurück, kommt „veraltet“" do
-    outline = Outlines.create_outline!()
+    outline = Organize.create_outline!()
     alice = connect(outline.id, @alice)
 
     submit(alice, "k1", 0, insert("title", 0, "a"))

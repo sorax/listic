@@ -5,8 +5,8 @@ defmodule Listic.OutlineServerPropertyTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
-  alias Listic.Outlines.Item
+  alias Listic.Organize
+  alias Listic.Organize.Item
   alias Listic.Sync
   alias Listic.Sync.State
   alias Listic.Sync.Text
@@ -83,8 +83,8 @@ defmodule Listic.OutlineServerPropertyTest do
   # anderen Verbindungen.
   property "zufällige Text-Änderungen, Anlegen, Teilen, Verschmelzen, Verschieben, Abhaken, Löschen, Wiederherstellen und Cursor-Meldungen mehrerer Verbindungen mit veralteten Revisionen" do
     check all(rounds <- list_of(list_of(edit(), min_length: 1, max_length: 3), max_length: 12)) do
-      outline = Outlines.create_outline!()
-      [first] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [first] = Organize.get_outline!(outline.id, load: [:items]).items
       seed_item(outline, %{text: "unten", parent_id: first.id, position: 0})
       seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
 

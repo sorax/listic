@@ -3,7 +3,7 @@ defmodule Listic.OutlineStore do
   Lädt den Stand einer Liste aus der Datenbank und schreibt ihn zurück.
 
   Die Brücke zwischen dem Stand des Sync-Kerns (`Listic.Sync.State`) und den
-  Ash-Ressourcen in `Listic.Outlines`. Der Listen-Prozess lädt beim Start
+  Ash-Ressourcen in `Listic.Organize`. Der Listen-Prozess lädt beim Start
   über `load/1` und schreibt über `save/4`.
 
   Geschrieben wird je Eintrag, was `item_record/3` von ihm festhält: Text,
@@ -23,8 +23,8 @@ defmodule Listic.OutlineStore do
 
   require Ash.Query
 
-  alias Listic.Outlines
-  alias Listic.Outlines.Item
+  alias Listic.Organize
+  alias Listic.Organize.Item
   alias Listic.Sync.State
 
   # Wie lange ein gelöschter Eintrag wiederherstellbar bleibt.
@@ -43,7 +43,7 @@ defmodule Listic.OutlineStore do
   """
   @spec load(String.t()) :: {:ok, State.t()} | {:error, :not_found}
   def load(outline_id) do
-    case Outlines.get_outline(outline_id, load: [:items]) do
+    case Organize.get_outline(outline_id, load: [:items]) do
       {:ok, outline} -> {:ok, to_state(outline.title, purge_expired(outline.items))}
       {:error, %Ash.Error.Invalid{}} -> {:error, :not_found}
       {:error, error} -> raise error
@@ -188,9 +188,9 @@ defmodule Listic.OutlineStore do
 
     removed_items = for {id, _item} <- written.items, not Map.has_key?(state.items, id), do: id
 
-    with {:ok, outline} <- Outlines.get_outline(outline_id),
+    with {:ok, outline} <- Organize.get_outline(outline_id),
          {:ok, _outline} <-
-           Outlines.save_outline(outline, %{
+           Organize.save_outline(outline, %{
              title: state.title,
              changed_at: changed_at,
              new_items: new_items,

@@ -12,14 +12,14 @@ defmodule ListicWeb.OutlineLive.EditorsTest do
   require Phoenix.LiveViewTest
 
   alias Listic.Editor
-  alias Listic.Outlines
+  alias Listic.Organize
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
   @carol %Editor{id: "e-carol", name: "Carol", color: "#16a34a"}
 
   setup %{conn: conn} do
-    outline = Outlines.create_outline!()
+    outline = Organize.create_outline!()
     # Bob tritt zuerst bei; so läuft der Listen-Prozess mit der
     # Datenbankverbindung des Tests und endet geordnet am Testende.
     bob = connect(outline.id, @bob)

@@ -1,10 +1,10 @@
-defmodule Listic.Outlines.Outline do
+defmodule Listic.Organize.Outline do
   @moduledoc """
   Eine Liste: ein Titel und ein Baum aus Einträgen.
   """
   use Ash.Resource,
     otp_app: :listic,
-    domain: Listic.Outlines,
+    domain: Listic.Organize,
     data_layer: AshPostgres.DataLayer
 
   postgres do
@@ -22,7 +22,7 @@ defmodule Listic.Outlines.Outline do
     create :create do
       description "Legt eine Liste mit leerem Titel und ihrem ersten, leeren Eintrag an."
       transaction? true
-      change Listic.Outlines.Outline.Changes.CreateFirstItem
+      change Listic.Organize.Outline.Changes.CreateFirstItem
     end
 
     update :save do
@@ -57,7 +57,7 @@ defmodule Listic.Outlines.Outline do
         default []
       end
 
-      change Listic.Outlines.Outline.Changes.SaveItems
+      change Listic.Organize.Outline.Changes.SaveItems
     end
   end
 
@@ -78,6 +78,6 @@ defmodule Listic.Outlines.Outline do
   end
 
   relationships do
-    has_many :items, Listic.Outlines.Item
+    has_many :items, Listic.Organize.Item
   end
 end

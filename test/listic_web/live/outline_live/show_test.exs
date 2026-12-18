@@ -1,7 +1,7 @@
 defmodule ListicWeb.OutlineLive.ShowTest do
   use ListicWeb.FeatureCase, async: true
 
-  alias Listic.Outlines.Outline
+  alias Listic.Organize.Outline
 
   test "führt von der Liste zurück zur Übersicht", %{conn: conn} do
     outline = Ash.Seed.seed!(Outline, %{title: "Einkauf"})
@@ -14,7 +14,7 @@ defmodule ListicWeb.OutlineLive.ShowTest do
   end
 
   test "überlässt den Baum dem Hook und zeichnet ihn nicht vor", %{conn: conn} do
-    outline = Listic.Outlines.create_outline!()
+    outline = Listic.Organize.create_outline!()
 
     conn
     |> visit(~p"/listen/#{outline.id}")

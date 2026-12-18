@@ -8,16 +8,16 @@ defmodule Listic.OutlineServerCursorTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
-  alias Listic.Outlines.Item
+  alias Listic.Organize
+  alias Listic.Organize.Item
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
   @carol %Editor{id: "e-carol", name: "Carol", color: "#16a34a"}
 
   setup do
-    outline = Outlines.create_outline!()
-    [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+    outline = Organize.create_outline!()
+    [item] = Organize.get_outline!(outline.id, load: [:items]).items
 
     deleted =
       Ash.Seed.seed!(Item, %{

@@ -1,7 +1,7 @@
 defmodule ListicWeb.OutlineLive.IndexTest do
   use ListicWeb.FeatureCase, async: true
 
-  alias Listic.Outlines.Outline
+  alias Listic.Organize.Outline
 
   defp seed_outline(attrs), do: Ash.Seed.seed!(Outline, attrs)
 
@@ -43,7 +43,7 @@ defmodule ListicWeb.OutlineLive.IndexTest do
       |> visit(~p"/")
       |> click_button("Neue Liste")
 
-    assert [outline] = Listic.Outlines.list_outlines!(load: [:items])
+    assert [outline] = Listic.Organize.list_outlines!(load: [:items])
     assert outline.title == ""
     assert [%{text: ""}] = outline.items
 

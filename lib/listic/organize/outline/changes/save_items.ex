@@ -1,4 +1,4 @@
-defmodule Listic.Outlines.Outline.Changes.SaveItems do
+defmodule Listic.Organize.Outline.Changes.SaveItems do
   @moduledoc """
   Schreibt beim Speichern einer Liste in derselben Transaktion erst die neuen
   Einträge aus dem Argument `new_items`, dann die geänderten aus `items`, und
@@ -16,7 +16,7 @@ defmodule Listic.Outlines.Outline.Changes.SaveItems do
   require Ash.Query
 
   alias Ash.Error.Query.NotFound
-  alias Listic.Outlines.Item
+  alias Listic.Organize.Item
 
   @impl true
   def change(changeset, _opts, context) do

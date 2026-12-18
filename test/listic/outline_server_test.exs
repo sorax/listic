@@ -4,9 +4,9 @@ defmodule Listic.OutlineServerTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
-  alias Listic.Outlines.Item
-  alias Listic.Outlines.Outline
+  alias Listic.Organize
+  alias Listic.Organize.Item
+  alias Listic.Organize.Outline
   alias Listic.OutlineServer
   alias Listic.Sync
   alias Listic.Sync.State
@@ -43,7 +43,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "eine zweite Verbindung erreicht denselben Prozess und sieht beide Verbindungen" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
 
@@ -67,7 +67,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "gleichzeitige Verbindungen zu einer noch nicht laufenden Liste erreichen denselben Prozess" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
 
       results = join_at_once(outline.id, 8)
 
@@ -83,7 +83,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "endet der Listen-Prozess, während eine Verbindung beitritt, startet das Beitreten einen neuen" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       server = alice.joined.server
 
@@ -102,7 +102,7 @@ defmodule Listic.OutlineServerTest do
 
   describe "Verbindungen kommen und gehen" do
     test "die übrigen erfahren im Strom, dass eine Verbindung gekommen ist" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       carol = connect(outline.id, @carol)
@@ -117,7 +117,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "die übrigen erfahren, dass eine Verbindung verlassen hat oder ihr Prozess endete" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       carol = connect(outline.id, @bob)
@@ -139,7 +139,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "erneutes Beitreten ersetzt den Eintrag der Verbindung" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
 
@@ -156,7 +156,7 @@ defmodule Listic.OutlineServerTest do
 
   describe "submit/2" do
     test "jede angenommene Änderung erreicht alle Verbindungen, die Revision steigt um eins" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -177,8 +177,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "zwei Einfügungen an derselben Stelle auf derselben Revision bleiben beide erhalten, die früher eingereihte vorn" do
-      outline = Outlines.create_outline!()
-      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [item] = Organize.get_outline!(outline.id, load: [:items]).items
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -197,8 +197,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "ein zweiter Stand, der nur den Strom anwendet, ist gleich dem Stand des Prozesses" do
-      outline = Outlines.create_outline!()
-      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [item] = Organize.get_outline!(outline.id, load: [:items]).items
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -219,8 +219,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "legen zwei Verbindungen auf derselben Revision hinter demselben Vorgänger an, stehen beide Einträge überall in derselben Reihenfolge" do
-      outline = Outlines.create_outline!()
-      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [item] = Organize.get_outline!(outline.id, load: [:items]).items
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -255,8 +255,8 @@ defmodule Listic.OutlineServerTest do
       @positions positions
       @texts texts
       test "teilen zwei Verbindungen auf derselben Revision denselben Eintrag #{name}, entstehen drei Einträge mit dem vollständigen Text überall gleich" do
-        outline = Outlines.create_outline!()
-        [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+        outline = Organize.create_outline!()
+        [item] = Organize.get_outline!(outline.id, load: [:items]).items
         alice = connect(outline.id, @alice)
         bob = connect(outline.id, @bob)
         assert {:joined, _bob} = next_event(alice)
@@ -294,8 +294,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "tippt jemand im hinteren Teil, während ein anderer davor teilt, landet der Text im neuen Eintrag, mit einem Paar je Ziel" do
-      outline = Outlines.create_outline!()
-      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [item] = Organize.get_outline!(outline.id, load: [:items]).items
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -333,8 +333,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "löscht jemand den hinteren Teil gleich nach dem Teilen, gilt Tippen im vorderen Teil weiter" do
-      outline = Outlines.create_outline!()
-      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [item] = Organize.get_outline!(outline.id, load: [:items]).items
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -360,8 +360,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "verschieben zwei Verbindungen auf derselben Revision denselben Eintrag, gilt überall die später eingereihte Verschiebung" do
-      outline = Outlines.create_outline!()
-      [first] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [first] = Organize.get_outline!(outline.id, load: [:items]).items
       second = seed_item(outline, %{text: "zwei", position: 1})
       third = seed_item(outline, %{text: "drei", position: 2})
       alice = connect(outline.id, @alice)
@@ -391,8 +391,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "würde die zweite von zwei gleichzeitigen Verschiebungen einen Kreis schließen, wird sie dem Absender abgelehnt" do
-      outline = Outlines.create_outline!()
-      [first] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [first] = Organize.get_outline!(outline.id, load: [:items]).items
       second = seed_item(outline, %{text: "zwei", position: 1})
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
@@ -412,8 +412,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "haken zwei Verbindungen auf derselben Revision denselben Eintrag um, gilt überall der Wert der später eingereihten" do
-      outline = Outlines.create_outline!()
-      [item] = Outlines.get_outline!(outline.id, load: [:items]).items
+      outline = Organize.create_outline!()
+      [item] = Organize.get_outline!(outline.id, load: [:items]).items
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -439,7 +439,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "das Abhaken eines gelöschten Eintrags wird dem Absender abgelehnt, die Revision bleibt" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       gone = seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
       alice = connect(outline.id, @alice)
 
@@ -454,7 +454,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "eine ungültige Änderung wird nur dem Absender abgelehnt, die Revision bleibt" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -476,9 +476,9 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "ein Anlegen mit der ID eines Eintrags einer anderen Liste wird abgelehnt, und die Liste bleibt speicherbar" do
-      other = Outlines.create_outline!()
-      [taken] = Outlines.get_outline!(other.id, load: [:items]).items
-      outline = Outlines.create_outline!()
+      other = Organize.create_outline!()
+      [taken] = Organize.get_outline!(other.id, load: [:items]).items
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       submit(alice, "k1", 0, create(taken.id, nil, nil))
@@ -490,8 +490,8 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "ein Anlegen mit einer ID, die eine andere Liste eben angelegt und noch nicht geschrieben hat, wird abgelehnt" do
-      first = Outlines.create_outline!()
-      second = Outlines.create_outline!()
+      first = Organize.create_outline!()
+      second = Organize.create_outline!()
       alice = connect(first.id, @alice)
       bob = connect(second.id, @bob)
 
@@ -505,7 +505,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "eine fehlerhaft aufgebaute Änderung wird abgelehnt und bringt den Prozess nicht zum Absturz" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       malformed = [
@@ -538,7 +538,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "passt die Prozess-Kennung nicht oder die Revision nicht in den Verlauf, kommt „veraltet“" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       send(
@@ -560,7 +560,7 @@ defmodule Listic.OutlineServerTest do
     end
 
     test "eine Einreichung nach dem Verlassen wird still verworfen" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)

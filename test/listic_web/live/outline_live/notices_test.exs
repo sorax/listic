@@ -9,13 +9,13 @@ defmodule ListicWeb.OutlineLive.NoticesTest do
 
   import Phoenix.LiveViewTest, only: [render: 1, render_hook: 3]
 
-  alias Listic.Outlines
+  alias Listic.Organize
 
   @bread "00000000-0000-4000-8000-000000000001"
   @cheese "00000000-0000-4000-8000-000000000002"
 
   setup %{conn: conn} do
-    %{session: visit(conn, ~p"/listen/#{Outlines.create_outline!().id}")}
+    %{session: visit(conn, ~p"/listen/#{Organize.create_outline!().id}")}
   end
 
   test "zeichnet jeden gemeldeten Hinweis mit Name, Text und den Knöpfen „Wiederherstellen“ und „Schließen“",

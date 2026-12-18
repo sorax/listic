@@ -56,7 +56,7 @@ config :spark,
 
 config :listic,
   ecto_repos: [Listic.Repo],
-  ash_domains: [Listic.Outlines],
+  ash_domains: [Listic.Organize],
   generators: [timestamp_type: :utc_datetime]
 
 # The user interface is German

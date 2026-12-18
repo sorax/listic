@@ -1,10 +1,10 @@
-defmodule Listic.Outlines.Outline.Changes.CreateFirstItem do
+defmodule Listic.Organize.Outline.Changes.CreateFirstItem do
   @moduledoc """
   Legt nach dem Anlegen einer Liste in derselben Transaktion ihren ersten, leeren Eintrag an.
   """
   use Ash.Resource.Change
 
-  alias Listic.Outlines.Item
+  alias Listic.Organize.Item
 
   @impl true
   def change(changeset, _opts, context) do

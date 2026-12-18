@@ -1,7 +1,7 @@
 defmodule ListicWeb.CurrentEditorTest do
   use ListicWeb.FeatureCase, async: true
 
-  alias Listic.Outlines.Outline
+  alias Listic.Organize.Outline
 
   setup do
     %{outline: Ash.Seed.seed!(Outline, %{title: "Einkauf"})}

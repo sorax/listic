@@ -7,9 +7,9 @@ defmodule Listic.OutlineServerSaveTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
-  alias Listic.Outlines.Item
-  alias Listic.Outlines.Outline
+  alias Listic.Organize
+  alias Listic.Organize.Item
+  alias Listic.Organize.Outline
   alias Listic.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
@@ -38,7 +38,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "wann geschrieben wird" do
     test "nach einer Text-Änderung und dem Abstand stehen Titel und Text in der Datenbank" do
       configure(save_delay_ms: 10, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [item] = load_items(outline)
       alice = connect(outline.id, @alice)
 
@@ -46,7 +46,7 @@ defmodule Listic.OutlineServerSaveTest do
       submit(alice, "k2", 1, insert(item.id, 0, "Milch"))
 
       assert_saved(outline)
-      saved = Outlines.get_outline!(outline.id, load: [:items])
+      saved = Organize.get_outline!(outline.id, load: [:items])
       assert saved.title == "Einkauf"
       assert [%{text: "Milch"}] = saved.items
       assert DateTime.after?(saved.changed_at, outline.changed_at)
@@ -54,46 +54,46 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "die Übersicht führt eine eben geänderte Liste danach an erster Stelle" do
       configure(save_delay_ms: 10, save_max_delay_ms: @never)
-      changed = Outlines.create_outline!()
-      newer = Outlines.create_outline!()
-      assert [%{id: first} | _rest] = Outlines.list_outlines!()
+      changed = Organize.create_outline!()
+      newer = Organize.create_outline!()
+      assert [%{id: first} | _rest] = Organize.list_outlines!()
       assert first == newer.id
 
       alice = connect(changed.id, @alice)
       submit(alice, "k1", 0, insert("title", 0, "Geändert"))
       assert_saved(changed)
 
-      assert [%{id: first} | _rest] = Outlines.list_outlines!()
+      assert [%{id: first} | _rest] = Organize.list_outlines!()
       assert first == changed.id
     end
 
     test "bei andauernden Änderungen wird spätestens nach dem zweiten Abstand geschrieben" do
       configure(save_delay_ms: @never, save_max_delay_ms: 20)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       # Alice tippt ohne Pause weiter, bis geschrieben ist.
       written = type_until_saved(alice, outline, 0)
 
       assert written > 0
-      assert Outlines.get_outline!(outline.id).title =~ ~r/^x+$/
+      assert Organize.get_outline!(outline.id).title =~ ~r/^x+$/
     end
 
     test "der Abstand beginnt mit jeder Änderung neu" do
       configure(save_delay_ms: 100, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       # Alice tippt ohne Pause dreimal so lange, wie der Abstand dauert.
       typed = type_for(alice, outline, 0, System.monotonic_time(:millisecond) + 300)
 
       assert_saved(outline, 1_000)
-      assert Outlines.get_outline!(outline.id).title == String.duplicate("x", typed)
+      assert Organize.get_outline!(outline.id).title == String.duplicate("x", typed)
     end
 
     test "nach einem Schreiben zählt der Höchstabstand ab der nächsten Änderung neu" do
       configure(save_delay_ms: @never, save_max_delay_ms: 50, idle_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       submit(alice, "k1", 0, insert("title", 0, "Ein"))
@@ -106,12 +106,12 @@ defmodule Listic.OutlineServerSaveTest do
       assert_saved(outline)
 
       assert System.monotonic_time(:millisecond) - submitted >= 50
-      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+      assert Organize.get_outline!(outline.id).title == "Einkauf"
     end
 
     test "geht die letzte Verbindung, wird sofort geschrieben" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       bob = connect(outline.id, @bob)
       assert {:joined, _bob} = next_event(alice)
@@ -125,14 +125,14 @@ defmodule Listic.OutlineServerSaveTest do
 
       send(alice.pid, :leave)
       assert_saved(outline)
-      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+      assert Organize.get_outline!(outline.id).title == "Einkauf"
     end
   end
 
   describe "was geschrieben wird" do
     test "nur die seit dem letzten Schreiben geänderten Einträge" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       second = Ash.Seed.seed!(Item, %{outline_id: outline.id, position: 1})
       alice = connect(outline.id, @alice)
@@ -156,14 +156,14 @@ defmodule Listic.OutlineServerSaveTest do
       assert_saved(outline)
 
       assert texts(outline) == %{first.id => "unberührt", second.id => "unberührt"}
-      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+      assert Organize.get_outline!(outline.id).title == "Einkauf"
     end
   end
 
   describe "Herunterfahren und Neustart" do
     test "beim geordneten Herunterfahren wird geschrieben" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
@@ -172,12 +172,12 @@ defmodule Listic.OutlineServerSaveTest do
       :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, alice.joined.server)
 
       assert_saved(outline)
-      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+      assert Organize.get_outline!(outline.id).title == "Einkauf"
     end
 
     test "endet das Adressbuch der Listen, endet der Listen-Prozess mit ihm, schreibt seinen Stand, und das nächste Beitreten startet einen neuen" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       server = alice.joined.server
       monitor = Process.monitor(server)
@@ -194,7 +194,7 @@ defmodule Listic.OutlineServerSaveTest do
       end)
 
       assert_saved(outline)
-      assert Outlines.get_outline!(outline.id).title == "Einkauf"
+      assert Organize.get_outline!(outline.id).title == "Einkauf"
 
       after_restart = connect(outline.id, @bob).joined
       assert after_restart.server != server
@@ -203,7 +203,7 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "nach Beenden und Neustart liefert das Beitreten denselben Stand mit neuer Prozess-Kennung" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [item] = load_items(outline)
       alice = connect(outline.id, @alice)
 
@@ -229,7 +229,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "neue Einträge" do
     test "stehen nach Beenden und Neustart am selben Platz, auch verschachtelt und vor gelöschten Geschwistern" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       gone = seed_item(outline, %{text: "weg", position: 1, deleted_at: DateTime.utc_now()})
       last = seed_item(outline, %{text: "Ende", position: 2})
@@ -285,7 +285,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "geteilte Einträge" do
     test "stehen nach Beenden und Neustart mit ihrem Text am selben Platz, auch als erster Unter-Eintrag" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       put_text(first, "Milch und Brot")
       under = seed_item(outline, %{text: "darunter", parent_id: first.id, position: 0})
@@ -325,7 +325,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "verschobene Einträge" do
     test "stehen nach Beenden und Neustart am neuen Platz, samt allem darunter" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       second = seed_item(outline, %{text: "zwei", position: 1})
       under = seed_item(outline, %{text: "darunter", parent_id: second.id, position: 0})
@@ -380,7 +380,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "abgehakte Einträge" do
     test "behalten ihren Haken nach Beenden und Neustart, auch neue, und ein entfernter Haken bleibt entfernt" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       done = seed_item(outline, %{text: "erledigt", position: 1, checked: true})
       under = seed_item(outline, %{text: "darunter", parent_id: first.id, position: 0})
@@ -423,7 +423,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "gelöschte Einträge" do
     test "bleiben nach Beenden und Neustart gelöscht und wiederherstellbar, die Datenbank trägt den Löschzeitpunkt" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       under = seed_item(outline, %{text: "darunter", parent_id: first.id, position: 0})
       second = seed_item(outline, %{text: "zwei", position: 1})
@@ -482,7 +482,7 @@ defmodule Listic.OutlineServerSaveTest do
     end
 
     test "beim Laden entfernt der Listen-Prozess Einträge, die vor mehr als 30 Tagen gelöscht wurden, samt allem darunter endgültig" do
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       now = DateTime.utc_now()
       old = DateTime.add(now, -31, :day)
@@ -512,7 +512,7 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "nach dem Entfernen abgelaufener Einträge stehen die übrigen Geschwister lückenlos auf ihren Plätzen, und das nächste Speichern behält die Reihenfolge" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       old = DateTime.add(DateTime.utc_now(), -31, :day)
 
@@ -540,7 +540,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "verschmolzene Einträge" do
     test "nach Beenden und Neustart trägt das Ziel den verschmolzenen Text, der verschwundene Eintrag fehlt in der Datenbank, und umgehängte gelöschte Einträge behalten ihren Löschzeitpunkt und bleiben wiederherstellbar" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       put_text(first, "Milch")
       deleted_at = DateTime.add(DateTime.utc_now(), -5, :day)
@@ -608,7 +608,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "ein verschmolzener Eintrag, der durch Teilen mit seiner ID zurückkommt" do
     test "gilt vor dem Schreiben und steht nach Beenden und Neustart wieder in der Datenbank" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       put_text(first, "Milch")
       second = seed_item(outline, %{text: " und Brot", position: 1})
@@ -629,7 +629,7 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "bleibt für andere Listen vergeben, gilt auch, nachdem das Verschmelzen geschrieben ist, und steht danach wieder in der Datenbank" do
       configure(save_delay_ms: 10, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [first] = load_items(outline)
       put_text(first, "Milch")
       second = seed_item(outline, %{text: " und Brot", position: 1})
@@ -640,7 +640,7 @@ defmodule Listic.OutlineServerSaveTest do
       assert_saved(outline)
       assert texts(outline) == %{first.id => "Milch und Brot"}
 
-      other = Outlines.create_outline!()
+      other = Organize.create_outline!()
       bob = connect(other.id, @bob)
       submit(bob, "b0", 0, create(second.id, nil, nil))
       assert next_event(bob) == {:rejected, %{id: "b0", reason: :id_taken}}
@@ -658,7 +658,7 @@ defmodule Listic.OutlineServerSaveTest do
     @tag :capture_log
     test "bleibt der Stand ungeschrieben, der Prozess versucht es erneut und beendet sich erst danach" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never, save_retry_ms: 10, idle_ms: 0)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [item] = load_items(outline)
       alice = connect(outline.id, @alice)
       server = alice.joined.server
@@ -685,7 +685,7 @@ defmodule Listic.OutlineServerSaveTest do
     @tag :capture_log
     test "schreibt eine Transaktion: scheitert ein Eintrag, bleibt auch der Titel ungeschrieben" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never, save_retry_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [item] = load_items(outline)
       alice = connect(outline.id, @alice)
 
@@ -698,7 +698,7 @@ defmodule Listic.OutlineServerSaveTest do
       send(alice.pid, :leave)
 
       assert_save_failed(outline)
-      saved = Outlines.get_outline!(outline.id)
+      saved = Organize.get_outline!(outline.id)
       assert saved.title == ""
       assert saved.changed_at == outline.changed_at
 
@@ -709,7 +709,7 @@ defmodule Listic.OutlineServerSaveTest do
     @tag :capture_log
     test "neue Änderungen ziehen den nächsten Versuch nicht vor" do
       configure(save_delay_ms: 10, save_max_delay_ms: @never, save_retry_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       [item] = load_items(outline)
       alice = connect(outline.id, @alice)
       Repo.query!("DELETE FROM items WHERE id = $1", [Ecto.UUID.dump!(item.id)])
@@ -728,7 +728,7 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "beim Herunterfahren meldet das Log, dass der ungeschriebene Stand verloren ist" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
@@ -749,7 +749,7 @@ defmodule Listic.OutlineServerSaveTest do
   describe "Ende des Prozesses" do
     test "ohne Verbindung und mit geschriebenem Stand beendet sich der Prozess nach Ablauf der Frist" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: 10)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       server = alice.joined.server
       ref = Process.monitor(server)
@@ -764,7 +764,7 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "wer vor Ablauf der Frist wieder beitritt, findet dieselbe Prozess-Kennung und den Verlauf vor" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: @never)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
 
       submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
@@ -784,7 +784,7 @@ defmodule Listic.OutlineServerSaveTest do
 
     test "tritt jemand vor Ablauf der Frist wieder bei, beendet sich der Prozess nicht" do
       configure(save_delay_ms: @never, save_max_delay_ms: @never, idle_ms: 300)
-      outline = Outlines.create_outline!()
+      outline = Organize.create_outline!()
       alice = connect(outline.id, @alice)
       server = alice.joined.server
       ref = Process.monitor(server)
@@ -870,7 +870,7 @@ defmodule Listic.OutlineServerSaveTest do
   defp seed_item(outline, attrs),
     do: Ash.Seed.seed!(Item, Map.put(attrs, :outline_id, outline.id))
 
-  defp load_items(outline), do: Outlines.get_outline!(outline.id, load: [:items]).items
+  defp load_items(outline), do: Organize.get_outline!(outline.id, load: [:items]).items
 
   defp positions(outline), do: Map.new(load_items(outline), &{&1.id, &1.position})
 

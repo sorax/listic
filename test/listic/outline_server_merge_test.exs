@@ -9,7 +9,7 @@ defmodule Listic.OutlineServerMergeTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
+  alias Listic.Organize
   alias Listic.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
@@ -19,8 +19,8 @@ defmodule Listic.OutlineServerMergeTest do
   # Eine Liste mit `upper` („Milch“) und darunter auf oberster Ebene `lower`
   # („ und Brot“); Alice und Bob sind verbunden, der Stand hat Revision 3.
   setup do
-    outline = Outlines.create_outline!()
-    [upper] = Outlines.get_outline!(outline.id, load: [:items]).items
+    outline = Organize.create_outline!()
+    [upper] = Organize.get_outline!(outline.id, load: [:items]).items
     alice = connect(outline.id, @alice)
     bob = connect(outline.id, @bob)
     assert {:joined, _bob} = next_event(alice)
@@ -186,7 +186,7 @@ defmodule Listic.OutlineServerMergeTest do
     submit(alice, "a1", 3, merge_item(lower, upper, 5))
     assert {:accepted, %{revision: 4}} = next_event(alice)
 
-    other = Outlines.create_outline!()
+    other = Organize.create_outline!()
     carol = connect(other.id, @carol)
     submit(carol, "c1", 0, create(lower, nil, nil))
     assert next_event(carol) == {:rejected, %{id: "c1", reason: :id_taken}}

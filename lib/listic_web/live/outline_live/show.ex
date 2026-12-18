@@ -50,13 +50,13 @@ defmodule ListicWeb.OutlineLive.Show do
 
   import ListicWeb.OutlineComponents
 
-  alias Listic.Outlines
+  alias Listic.Organize
   alias Listic.OutlineServer
   alias Listic.Sync.State
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
-    case Outlines.get_outline(id) do
+    case Organize.get_outline(id) do
       {:ok, outline} ->
         {:ok,
          socket

@@ -8,7 +8,7 @@ defmodule ListicWeb.OutlineLive.ServerLifecycleTest do
 
   import Phoenix.LiveViewTest
 
-  alias Listic.Outlines
+  alias Listic.Organize
 
   setup do
     previous = Application.get_env(:listic, Listic.OutlineServer)
@@ -19,7 +19,7 @@ defmodule ListicWeb.OutlineLive.ServerLifecycleTest do
         else: Application.delete_env(:listic, Listic.OutlineServer)
     end)
 
-    outline = Outlines.create_outline!()
+    outline = Organize.create_outline!()
 
     # Ein Listen-Prozess, der noch läuft, endet vor der Datenbankverbindung
     # des Tests, statt die 60 Sekunden ohne Verbindung in spätere Tests

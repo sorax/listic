@@ -6,19 +6,19 @@ defmodule ListicWeb.OutlineLive.Index do
 
   import ListicWeb.OutlineComponents
 
-  alias Listic.Outlines
+  alias Listic.Organize
 
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
      socket
      |> assign(:page_title, gettext("Lists"))
-     |> stream(:outlines, Outlines.list_outlines!())}
+     |> stream(:outlines, Organize.list_outlines!())}
   end
 
   @impl true
   def handle_event("create", _params, socket) do
-    outline = Outlines.create_outline!()
+    outline = Organize.create_outline!()
     {:noreply, push_navigate(socket, to: ~p"/listen/#{outline.id}")}
   end
 end

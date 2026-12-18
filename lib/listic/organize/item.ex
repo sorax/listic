@@ -1,4 +1,4 @@
-defmodule Listic.Outlines.Item do
+defmodule Listic.Organize.Item do
   @moduledoc """
   Ein Eintrag einer Liste.
 
@@ -8,7 +8,7 @@ defmodule Listic.Outlines.Item do
   """
   use Ash.Resource,
     otp_app: :listic,
-    domain: Listic.Outlines,
+    domain: Listic.Organize,
     data_layer: AshPostgres.DataLayer
 
   postgres do
@@ -88,7 +88,7 @@ defmodule Listic.Outlines.Item do
   end
 
   relationships do
-    belongs_to :outline, Listic.Outlines.Outline do
+    belongs_to :outline, Listic.Organize.Outline do
       allow_nil? false
     end
 

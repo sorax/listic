@@ -9,7 +9,7 @@ defmodule Listic.OutlineServerDeleteTest do
   import Listic.ConnectionHelpers
 
   alias Listic.Editor
-  alias Listic.Outlines
+  alias Listic.Organize
   alias Listic.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
@@ -19,8 +19,8 @@ defmodule Listic.OutlineServerDeleteTest do
   # Eine Liste mit dem ersten Eintrag `first`, darunter `child`, und dahinter
   # `second` auf oberster Ebene; Alice und Bob sind verbunden.
   setup do
-    outline = Outlines.create_outline!()
-    [first] = Outlines.get_outline!(outline.id, load: [:items]).items
+    outline = Organize.create_outline!()
+    [first] = Organize.get_outline!(outline.id, load: [:items]).items
     alice = connect(outline.id, @alice)
     bob = connect(outline.id, @bob)
     assert {:joined, _bob} = next_event(alice)
@@ -98,8 +98,8 @@ defmodule Listic.OutlineServerDeleteTest do
 
   test "eine Ersatz-ID, die schon eine andere Liste vergeben hat, wird nur geprüft, wenn der Ersatz-Eintrag entsteht",
        %{first: first, second: second, alice: alice} do
-    other = Outlines.create_outline!()
-    [taken] = Outlines.get_outline!(other.id, load: [:items]).items
+    other = Organize.create_outline!()
+    [taken] = Organize.get_outline!(other.id, load: [:items]).items
 
     submit(alice, "a1", 3, delete_item(second, taken.id))
     assert {:accepted, %{revision: 4}} = next_event(alice)
