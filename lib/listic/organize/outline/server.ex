@@ -167,6 +167,10 @@ defmodule Listic.Organize.Outline.Server do
   Der Listen-Prozess zieht sie an allen seither angenommenen Änderungen nach
   und wendet sie an. Das Einreichen liefert kein Ergebnis; Annahme,
   Ablehnung oder „veraltet“ kommen im Strom.
+
+  Eine Änderung gilt höchstens einmal je Kennung: Ist unter ihrer Kennung
+  seit ihrer Revision schon eine Änderung angenommen, von welcher Verbindung
+  auch immer, verwirft der Listen-Prozess sie still.
   """
   @spec submit(pid(), %{id: term(), process: String.t(), revision: integer(), change: term()}) ::
           :ok
@@ -448,11 +452,17 @@ defmodule Listic.Organize.Outline.Server do
     %{server | save_timer: nil}
   end
 
+  # Eine Änderung, deren Kennung seit ihrer Revision schon angenommen ist,
+  # verwirft der Listen-Prozess still: Nach einem Verbindungsabbruch reicht
+  # der Absender sie über die neue Verbindung noch einmal ein, während die
+  # alte sie vielleicht noch zustellt. Die Annahme der ersten Fassung kommt
+  # im Strom; sie gilt so höchstens einmal.
   defp submit_change(server, connection, submission) do
     id = Map.get(submission, :id)
 
     with {:ok, revision, change} <- check_submission(server, submission),
          {:ok, later} <- history_since(server, revision),
+         false <- Enum.any?(later, &(&1.id == id)),
          change = Enum.reduce(later, change, &elem(Sync.transform(&1.change, &2), 1)),
          {:ok, state} <- Sync.apply_change(server.state, change),
          :ok <- claim_new_ids(server, state) do
@@ -465,6 +475,9 @@ defmodule Listic.Organize.Outline.Server do
 
       {:error, reason} ->
         notify(server, connection, {:rejected, %{id: id, reason: reason}})
+        server
+
+      true ->
         server
     end
   end

@@ -88,4 +88,25 @@ defmodule Listic.Organize.Outline.ServerRejoinTest do
     assert rejoined.joined.missed == [accepted]
     assert rejoined.joined.revision == 1
   end
+
+  test "eine Änderung, deren Kennung schon angenommen ist, verwirft der Listen-Prozess still, auch über eine andere Verbindung",
+       %{outline: outline, alice: alice, item: item} do
+    rejoined = connect(outline.id, @alice, process: alice.joined.process, revision: 0)
+    assert {:joined, _rejoined} = next_event(alice)
+
+    submit(rejoined, "k1", 0, insert(item, 0, "Milch"))
+    assert {:accepted, %{revision: 1, id: "k1"}} = next_event(rejoined)
+    assert {:accepted, %{revision: 1, id: "k1"}} = next_event(alice)
+
+    submit(alice, "k1", 0, insert(item, 0, "Milch"))
+    submit(rejoined, "k1", 0, insert(item, 0, "Milch"))
+    submit(rejoined, "k2", 1, insert("title", 0, "Einkauf"))
+
+    assert {:accepted, %{revision: 2, id: "k2"}} = next_event(alice)
+    assert {:accepted, %{revision: 2, id: "k2"}} = next_event(rejoined)
+
+    again = connect(outline.id, @bob, process: alice.joined.process, revision: 0)
+    assert [%{id: "k1", change: change}, %{id: "k2"}] = again.joined.missed
+    assert change == insert(item, 0, "Milch")
+  end
 end
