@@ -1,13 +1,15 @@
 // Die Gestalt eines Stands gegen den Stand selbst: Zufällige Folgen von
 // Änderungen, auch ungültigen, gehen einmal in die Gestalt und einmal über
-// `applyAnyway` in den Stand. Danach nennt die Gestalt für jeden Eintrag
-// dasselbe wie der Stand: ob es ihn gibt und welche Einträge über ihm hängen.
-// Der Zufall hat einen festen Startwert.
+// `applyAnyway` in den Stand. Die Gestalt nimmt eine Änderung genau dann
+// auf, wenn sie im Stand gilt, und nennt danach für jeden Eintrag dasselbe
+// wie der Stand: ob es ihn gibt, welche Einträge über ihm hängen, seinen
+// Text, Haken und Platz und seine Unter-Einträge in ihrer Reihenfolge. Der
+// Zufall hat einen festen Startwert.
 
 import {describe, test} from "node:test"
 import assert from "node:assert/strict"
 
-import {TITLE, fromWire, selfAndAncestors} from "../../js/sync/state.mjs"
+import {TITLE, fromWire, selfAndAncestors, textOf} from "../../js/sync/state.mjs"
 import {applyAnyway} from "../../js/sync/core.mjs"
 import {Shape} from "../../js/sync/shape.mjs"
 
@@ -99,6 +101,35 @@ function mentioned(change) {
   )
 }
 
+// Der Platz eines Eintrags im Stand wie `placeOf` in der Gestalt:
+// Elternteil und sichtbares Geschwister davor oder `null`.
+function placeOf(state, id) {
+  const {parent} = state.items.get(id)
+  const siblings = state.children.get(parent)
+  const after = siblings.slice(0, siblings.indexOf(id)).findLast((sibling) => !state.items.get(sibling).deleted)
+  return {parent, after: after ?? null}
+}
+
+// Prüft, dass Gestalt und Stand für jeden der Einträge `ids` dasselbe sagen.
+function same(shape, state, ids, label) {
+  assert.equal(shape.text(TITLE), state.title, label)
+  assert.deepEqual(shape.children(null), state.children.get(null), label)
+
+  for (const id of ids) {
+    const where = `${label} an ${id}`
+    assert.equal(shape.has(id), state.items.has(id), where)
+    if (!state.items.has(id)) continue
+
+    const {parent, deleted, checked} = state.items.get(id)
+    assert.deepEqual(shape.item(id), {id, parent, deleted, checked, text: textOf(state, id)}, where)
+    assert.equal(shape.text(id), textOf(state, id), where)
+    assert.deepEqual(shape.selfAndAncestors(id), selfAndAncestors(state, id), where)
+    assert.deepEqual(shape.children(id), state.children.get(id) ?? [], where)
+    assert.deepEqual(shape.placeOf(id), placeOf(state, id), where)
+    assert.equal(shape.visibleChildren(id), (state.children.get(id) ?? []).some((child) => !state.items.get(child).deleted), where)
+  }
+}
+
 // Wendet die Änderungen nacheinander auf die Gestalt und über `applyAnyway`
 // auf den Stand an und prüft nach jeder, dass beide für jeden bisher
 // genannten Eintrag dasselbe sagen. `changes` bekommt den Stand vor der
@@ -113,7 +144,7 @@ function follow(start, changes) {
   for (let change = changes(state, ids); change !== null; change = changes(state, ids)) {
     const result = applyAnyway(state, change)
     if (result.ok) state = result.state
-    shape.apply(change)
+    assert.equal(shape.apply(change), result.ok, JSON.stringify(change))
 
     for (const id of mentioned(change)) {
       if (!seen.has(id) && id !== TITLE) {
@@ -122,11 +153,7 @@ function follow(start, changes) {
       }
     }
 
-    for (const id of seen) {
-      const label = `${JSON.stringify(change)} an ${id}`
-      assert.equal(shape.has(id), state.items.has(id), label)
-      if (state.items.has(id)) assert.deepEqual(shape.selfAndAncestors(id), selfAndAncestors(state, id), label)
-    }
+    same(shape, state, seen, JSON.stringify(change))
   }
 
   return state
@@ -181,5 +208,35 @@ describe("Gestalt eines Stands", () => {
     )
 
     assert.deepEqual(selfAndAncestors(state, uuid(3)), [uuid(3), "a"])
+  })
+
+  test("eine abgezweigte Gestalt ändert die eigene erst, wenn sie ihre Abweichungen übernimmt", () => {
+    const start = fromWire({
+      title: "Liste",
+      items: [
+        {id: "a", text: "Milch"},
+        {id: "b", text: "Brot", children: [{id: "c", text: "Vollkorn"}]},
+      ],
+    })
+    const changes = [
+      {type: "check", item: "a", value: true},
+      {type: "move", item: "c", parent: null, after: "a"},
+      {type: "merge", item: "b", target: "c", position: 8},
+      {type: "text", edits: [{target: TITLE, delta: [{retain: 5}, {insert: "!"}]}]},
+      {type: "create", item: uuid(1), parent: null, after: null},
+    ]
+    const state = changes.reduce((current, change) => applyAnyway(current, change).state, start)
+    const ids = ["a", "b", "c", uuid(1)]
+
+    const shape = new Shape(start)
+    const discarded = shape.fork()
+    for (const change of changes) discarded.apply(change)
+    same(discarded, state, ids, "abgezweigt")
+    same(shape, start, ids, "verworfen")
+
+    const kept = shape.fork()
+    for (const change of changes) kept.apply(change)
+    kept.commit()
+    same(shape, state, ids, "übernommen")
   })
 })
