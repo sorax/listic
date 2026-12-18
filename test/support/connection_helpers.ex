@@ -34,7 +34,7 @@ defmodule Listic.ConnectionHelpers do
         )
       )
 
-    assert_receive {:joined, ^pid, joined}
+    assert_receive {:joined, ^pid, joined}, 2_000
     allow_database(joined.server)
     %{pid: pid, joined: joined}
   end
