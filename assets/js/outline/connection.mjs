@@ -4,6 +4,14 @@
 // meldet sie der LiveView die offenen Lösch-Hinweise des Sync-Moduls, die
 // diese zeichnet.
 //
+// Reißt die Verbindung ab, bleibt die Liste bearbeitbar (`editable`), bis
+// das Sync-Modul sie nach 30 Sekunden sperrt; eingereicht wird bis zum
+// nächsten Beitreten nichts. Nach dem Wiederverbinden tritt sie mit
+// Prozess-Kennung und letzter Revision bei (`rejoin`) und bekommt entweder
+// die verpassten Änderungen oder einen vollen Stand. Einen vollen Stand
+// bringt auch das Ereignis `load` im Strom, wenn die LiveView selbst neu
+// beigetreten ist.
+//
 // Die LiveView verarbeitet ihr Postfach der Reihe nach. Was vor der Antwort
 // auf ein Beitreten aus dem Strom kommt, hat der Listen-Prozess also vor dem
 // Beitreten verschickt; sein Stand ist in der Antwort schon enthalten. Das
@@ -17,6 +25,8 @@ export class Connection {
   #loaded
   #report
   #joined = false
+  // Ob schon einmal ein Stand geladen wurde.
+  #ready = false
   #joining = false
   // Zählt die Beitritte; eine Antwort auf einen früheren gilt nicht mehr.
   #attempt = 0
@@ -26,7 +36,8 @@ export class Connection {
   #reportedNotices = null
 
   // `push(event, payload, onReply)` schickt ein Ereignis an die LiveView,
-  // `loaded()` meldet einen übernommenen vollen Stand, und `report(error)`
+  // `loaded({lost})` meldet ein gelungenes Beitreten, mit `lost`, wenn ein
+  // voller Stand dabei eigene Eingaben verworfen hat, und `report(error)`
   // meldet eine Abweichung vom Server.
   constructor({sync, push, loaded, report = (error) => console.error(error)}) {
     this.#sync = sync
@@ -35,46 +46,92 @@ export class Connection {
     this.#report = report
   }
 
-  // Ob ein voller Stand geladen ist und Eingaben und Strom gelten.
+  // Ob ein Stand geladen ist und Eingaben und Strom gelten.
   get joined() {
     return this.#joined
   }
 
-  // Tritt bei und übergibt den Stand der Antwort an das Sync-Modul. Läuft
-  // schon ein Beitreten, bleibt es bei diesem.
+  // Ob die Liste Eingaben annimmt: sobald ein Stand geladen ist, auch ohne
+  // Verbindung, bis das Sync-Modul sie sperrt.
+  get editable() {
+    return this.#ready && !this.#sync.locked()
+  }
+
+  // Tritt bei und übergibt den vollen Stand der Antwort an das Sync-Modul.
+  // Läuft schon ein Beitreten, bleibt es bei diesem.
   join() {
+    this.#join({})
+  }
+
+  // Tritt nach einem Verbindungsabbruch wieder bei und nennt Prozess-Kennung
+  // und letzte Revision, um nur die verpassten Änderungen zu bekommen.
+  rejoin() {
+    this.#join(this.#ready ? this.#sync.since() : {})
+  }
+
+  #join(payload) {
     if (this.#joining) return
 
     this.#joined = false
     this.#joining = true
     const attempt = ++this.#attempt
 
-    this.#push("join", {}, (reply) => {
+    this.#push("join", payload, (reply) => {
       if (attempt !== this.#attempt) return
 
-      this.#sync.load(reply)
-      this.#loadedRevision = reply.revision
-      this.#reportedNotices = null
       this.#joining = false
-      this.#joined = true
-      this.#loaded()
+      if (reply.missed) this.#resume(reply)
+      else this.#load(reply)
     })
   }
 
+  // Arbeitet die verpassten Änderungen ab; passen sie nicht, holt sie den
+  // vollen Stand.
+  #resume(reply) {
+    try {
+      this.#sync.resume(reply)
+    } catch (error) {
+      this.#report(error)
+      this.join()
+      return
+    }
+
+    this.#settle(reply, false)
+  }
+
+  #load(reply) {
+    this.#settle(reply, this.#sync.load(reply))
+  }
+
+  #settle(reply, lost) {
+    this.#loadedRevision = reply.revision
+    this.#reportedNotices = null
+    this.#joined = true
+    this.#ready = true
+    this.#loaded({lost})
+  }
+
   // Nach einem Verbindungsabbruch kommt auf ein laufendes Beitreten keine
-  // Antwort mehr; das nächste Beitreten startet neu.
+  // Antwort mehr; das nächste Beitreten startet neu. Das Sync-Modul sammelt
+  // Eingaben weiter, bis es die Liste sperrt.
   disconnected() {
     this.#joined = false
     this.#joining = false
     this.#attempt++
+    this.#sync.disconnected()
   }
 
   // Verarbeitet ein Ereignis aus dem Strom. Gibt `true` zurück, wenn es an
-  // das Sync-Modul ging und die Anzeige sich geändert haben kann.
+  // das Sync-Modul ging und die Anzeige sich geändert haben kann. Einen
+  // vollen Stand (`load`) meldet sie wie ein Beitreten über `loaded`.
   receive(event) {
     if (!this.#joined) return false
 
     switch (event.type) {
+      case "load":
+        this.#load(event)
+        return false
+
       case "accepted":
         if (event.revision <= this.#loadedRevision) return false
 
