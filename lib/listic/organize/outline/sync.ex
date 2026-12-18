@@ -1,10 +1,10 @@
-defmodule Listic.Sync do
+defmodule Listic.Organize.Outline.Sync do
   @moduledoc """
   Der Sync-Kern: Änderungen auf einen Stand anwenden und zwei Änderungen
   aneinander nachziehen.
 
   Reines Elixir ohne Ash, ohne Prozess und ohne Datenbank (ADR 0001). Den
-  Stand beschreibt `Listic.Sync.State`.
+  Stand beschreibt `Listic.Organize.Outline.Sync.State`.
 
   ## Datenform der Änderungen
 
@@ -94,8 +94,8 @@ defmodule Listic.Sync do
   sondern zu ihrem Einreichen beim Listen-Prozess.
   """
 
-  alias Listic.Sync.State
-  alias Listic.Sync.Text
+  alias Listic.Organize.Outline.Sync.State
+  alias Listic.Organize.Outline.Sync.Text
 
   @typedoc "Eine Änderung in ihrer JSON-Form."
   @type change :: map()

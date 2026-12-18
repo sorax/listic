@@ -163,7 +163,7 @@ defmodule ListicWeb.OutlineLive.ConnectionTest do
       for {target, wire_target} <- [{:title, "title"}, {item, item}] do
         cursor = %{target: target, anchor: 1, head: 3}
         connection = %{id: "c-carol", editor: @carol, cursor: cursor}
-        send(view.pid, {Listic.OutlineServer, outline.id, {:joined, connection}})
+        send(view.pid, {Listic.Organize.Outline.Server, outline.id, {:joined, connection}})
 
         assert %{
                  "type" => "joined",

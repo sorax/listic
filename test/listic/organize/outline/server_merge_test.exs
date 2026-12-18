@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerMergeTest do
+defmodule Listic.Organize.Outline.ServerMergeTest do
   @moduledoc """
   Verschmelzen an der Schnittstelle des Listen-Prozesses: Cursor im
   verschwundenen Eintrag, Tippen im unteren Eintrag während des
@@ -10,7 +10,7 @@ defmodule Listic.OutlineServerMergeTest do
 
   alias Listic.Editor
   alias Listic.Organize
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}

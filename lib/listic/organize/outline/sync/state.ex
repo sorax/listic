@@ -1,4 +1,4 @@
-defmodule Listic.Sync.State do
+defmodule Listic.Organize.Outline.Sync.State do
   @moduledoc """
   Der Stand einer Liste im Sync-Kern: Titel, Einträge samt der Angabe
   „gelöscht“ und die Cursor der Verbindungen.
@@ -30,7 +30,7 @@ defmodule Listic.Sync.State do
   UTF-16-Einheiten. Eine Verbindung ohne Cursor fehlt in `cursors`.
   """
 
-  alias Listic.Sync.Text
+  alias Listic.Organize.Outline.Sync.Text
 
   @enforce_keys [:title]
   defstruct title: "", items: %{}, children: %{nil => []}, cursors: %{}

@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerSaveTest do
+defmodule Listic.Organize.Outline.ServerSaveTest do
   # Nicht async: Die Tests stellen Abstände und Frist für alle Listen-Prozesse
   # um, die sie starten.
   use Listic.DataCase, async: false
@@ -10,7 +10,7 @@ defmodule Listic.OutlineServerSaveTest do
   alias Listic.Organize
   alias Listic.Organize.Item
   alias Listic.Organize.Outline
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
@@ -19,7 +19,7 @@ defmodule Listic.OutlineServerSaveTest do
   @never 3_600_000
 
   setup do
-    previous = Application.get_env(:listic, Listic.OutlineServer)
+    previous = Application.get_env(:listic, Listic.Organize.Outline.Server)
     on_exit(fn -> restore_env(previous) end)
 
     test = self()
@@ -169,7 +169,11 @@ defmodule Listic.OutlineServerSaveTest do
       submit(alice, "k1", 0, insert("title", 0, "Einkauf"))
       assert {:accepted, %{revision: 1}} = next_event(alice)
 
-      :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, alice.joined.server)
+      :ok =
+        DynamicSupervisor.terminate_child(
+          Listic.Organize.Outline.ServerSupervisor,
+          alice.joined.server
+        )
 
       assert_saved(outline)
       assert Organize.get_outline!(outline.id).title == "Einkauf"
@@ -186,7 +190,8 @@ defmodule Listic.OutlineServerSaveTest do
       assert {:accepted, %{revision: 1}} = next_event(alice)
 
       # Der Teil der Registry, bei dem der Listen-Prozess angemeldet ist.
-      [{_id, partition, :worker, _modules}] = Supervisor.which_children(Listic.OutlineRegistry)
+      [{_id, partition, :worker, _modules}] =
+        Supervisor.which_children(Listic.Organize.Outline.Registry)
 
       capture_log(fn ->
         Process.exit(partition, :kill)
@@ -213,7 +218,9 @@ defmodule Listic.OutlineServerSaveTest do
       assert {:accepted, %{revision: 2}} = next_event(alice)
       before = connect(outline.id, @bob).joined
 
-      :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, before.server)
+      :ok =
+        DynamicSupervisor.terminate_child(Listic.Organize.Outline.ServerSupervisor, before.server)
+
       after_restart = connect(outline.id, @bob).joined
 
       assert after_restart.server != before.server
@@ -737,7 +744,11 @@ defmodule Listic.OutlineServerSaveTest do
 
       log =
         capture_log(fn ->
-          :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, alice.joined.server)
+          :ok =
+            DynamicSupervisor.terminate_child(
+              Listic.Organize.Outline.ServerSupervisor,
+              alice.joined.server
+            )
         end)
 
       assert_save_failed(outline)
@@ -803,12 +814,14 @@ defmodule Listic.OutlineServerSaveTest do
   end
 
   defp configure(options) do
-    current = Application.get_env(:listic, Listic.OutlineServer, [])
-    Application.put_env(:listic, Listic.OutlineServer, Keyword.merge(current, options))
+    current = Application.get_env(:listic, Listic.Organize.Outline.Server, [])
+    Application.put_env(:listic, Listic.Organize.Outline.Server, Keyword.merge(current, options))
   end
 
-  defp restore_env(nil), do: Application.delete_env(:listic, Listic.OutlineServer)
-  defp restore_env(previous), do: Application.put_env(:listic, Listic.OutlineServer, previous)
+  defp restore_env(nil), do: Application.delete_env(:listic, Listic.Organize.Outline.Server)
+
+  defp restore_env(previous),
+    do: Application.put_env(:listic, Listic.Organize.Outline.Server, previous)
 
   defp assert_saved(outline, timeout \\ 100) do
     id = outline.id
@@ -856,7 +869,13 @@ defmodule Listic.OutlineServerSaveTest do
   # zurück.
   defp restart(outline, connection) do
     before = connect(outline.id, @bob).joined
-    :ok = DynamicSupervisor.terminate_child(Listic.OutlineSupervisor, connection.joined.server)
+
+    :ok =
+      DynamicSupervisor.terminate_child(
+        Listic.Organize.Outline.ServerSupervisor,
+        connection.joined.server
+      )
+
     after_restart = connect(outline.id, @bob).joined
 
     assert after_restart.process != before.process

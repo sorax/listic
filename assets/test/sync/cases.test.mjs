@@ -1,5 +1,5 @@
 // Läuft die gemeinsame Fallsammlung `test/fixtures/sync_cases.json` durch,
-// dieselbe Datei, die `Listic.SyncCasesTest` in ExUnit liest.
+// dieselbe Datei, die `Listic.Organize.Outline.SyncCasesTest` in ExUnit liest.
 //
 // - `apply`: `state`, `change` und entweder `expected` (der Stand danach)
 //   oder `rejected` (der Grund der Ablehnung).

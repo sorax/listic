@@ -1,10 +1,10 @@
-defmodule Listic.SyncCasesTest do
+defmodule Listic.Organize.Outline.SyncCasesTest do
   @moduledoc """
   Läuft die gemeinsame Fallsammlung `test/fixtures/sync_cases.json` durch,
   dieselbe Datei, die auch `node --test` liest (`assets/test/sync/cases.test.mjs`).
 
   Die Datei hat zwei Listen. Stand und Änderungen stehen darin in ihrer
-  JSON-Form (`Listic.Sync.State`, `Listic.Sync`).
+  JSON-Form (`Listic.Organize.Outline.Sync.State`, `Listic.Organize.Outline.Sync`).
 
   - `apply`: `name`, `state`, `change` und entweder `expected` (der Stand
     danach) oder `rejected` (der Grund der Ablehnung).
@@ -16,10 +16,10 @@ defmodule Listic.SyncCasesTest do
   """
   use ExUnit.Case, async: true
 
-  alias Listic.Sync
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Sync
+  alias Listic.Organize.Outline.Sync.State
 
-  @path Path.expand("../fixtures/sync_cases.json", __DIR__)
+  @path Path.expand("../../../fixtures/sync_cases.json", __DIR__)
   @external_resource @path
   @cases @path |> File.read!() |> Jason.decode!()
 

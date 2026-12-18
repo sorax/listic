@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerPropertyTest do
+defmodule Listic.Organize.Outline.ServerPropertyTest do
   use Listic.DataCase, async: true
   use ExUnitProperties
 
@@ -7,9 +7,9 @@ defmodule Listic.OutlineServerPropertyTest do
   alias Listic.Editor
   alias Listic.Organize
   alias Listic.Organize.Item
-  alias Listic.Sync
-  alias Listic.Sync.State
-  alias Listic.Sync.Text
+  alias Listic.Organize.Outline.Sync
+  alias Listic.Organize.Outline.Sync.State
+  alias Listic.Organize.Outline.Sync.Text
 
   @editors [
     %Editor{id: "e-alice", name: "Alice", color: "#dc2626"},

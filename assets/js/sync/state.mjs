@@ -1,6 +1,6 @@
 // Der Stand einer Liste im Browser: Titel, Einträge samt der Angabe
 // „gelöscht“ und die Cursor der Verbindungen. Gegenstück zu
-// `Listic.Sync.State`, mit derselben JSON-Form (`toWire`, `fromWire`):
+// `Listic.Organize.Outline.Sync.State`, mit derselben JSON-Form (`toWire`, `fromWire`):
 //
 //     {
 //       "title": "Einkauf",

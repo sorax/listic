@@ -1,5 +1,5 @@
 // Deltas auf einzeiligem Klartext, gezählt in UTF-16-Einheiten wie in
-// JavaScript und in `delta` (Elixir). Gegenstück zu `Listic.Sync.Text`.
+// JavaScript und in `delta` (Elixir). Gegenstück zu `Listic.Organize.Outline.Sync.Text`.
 
 import Delta from "quill-delta"
 
@@ -100,7 +100,7 @@ export function transformDeltas(earlier, later) {
 // auf dem Text bis zur Position, der hintere auf dem Text ab ihr. Eine
 // Einfügung genau an der Position gehört zum vorderen Teil; ein `retain` oder
 // `delete` über die Position hinweg wird aufgeteilt. Beide Teile haben die
-// Normalform von `quill-delta`, wie `Listic.Sync.Text.split_delta/2`.
+// Normalform von `quill-delta`, wie `Listic.Organize.Outline.Sync.Text.split_delta/2`.
 export function splitDelta(delta, position) {
   const front = new Delta()
   const back = new Delta()
@@ -129,7 +129,7 @@ export function splitDelta(delta, position) {
 // zusammen, wie Verschmelzen die Texte verbindet: `front` gilt auf dem
 // vorderen Text der Länge `position`, `back` auf dem hinteren. `front` wird
 // bis zur Position aufgefüllt, dahinter folgt `back`. Das Ergebnis hat die
-// Normalform von `quill-delta`, wie `Listic.Sync.Text.join_deltas/3`.
+// Normalform von `quill-delta`, wie `Listic.Organize.Outline.Sync.Text.join_deltas/3`.
 export function joinDeltas(front, position, back) {
   const joined = new Delta()
   let consumed = 0

@@ -1,6 +1,6 @@
 // Der Sync-Kern im Browser: Änderungen auf einen Stand anwenden und zwei
 // Änderungen aneinander nachziehen, mit demselben Ergebnis wie
-// `Listic.Sync` auf dem Server. Reines JavaScript ohne DOM.
+// `Listic.Organize.Outline.Sync` auf dem Server. Reines JavaScript ohne DOM.
 //
 // Eine Änderung hat dieselbe JSON-Form wie im Sync-Kern. Bisher gibt es die
 // Arten „Text ändern“:

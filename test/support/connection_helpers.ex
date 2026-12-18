@@ -16,7 +16,7 @@ defmodule Listic.ConnectionHelpers do
   import ExUnit.Callbacks
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias Listic.OutlineServer
+  alias Listic.Organize.Outline.Server
 
   @doc """
   Startet eine Verbindung, die der Liste beitritt, und erlaubt dem
@@ -62,7 +62,7 @@ defmodule Listic.ConnectionHelpers do
     # Beim Beitreten lädt die Verbindung den Stand über die
     # Datenbankverbindung des Tests.
     Process.put(:"$callers", [test])
-    {:ok, joined} = OutlineServer.join(outline_id, editor)
+    {:ok, joined} = Server.join(outline_id, editor)
     send(test, {:joined, self(), joined})
     relay(test, joined.server)
   end
@@ -70,23 +70,23 @@ defmodule Listic.ConnectionHelpers do
   defp relay(test, server) do
     receive do
       {:submit, submission} ->
-        OutlineServer.submit(server, submission)
+        Server.submit(server, submission)
         relay(test, server)
 
       {:cursor, report} ->
-        OutlineServer.report_cursor(server, report)
+        Server.report_cursor(server, report)
         relay(test, server)
 
       {:join, outline_id, editor} ->
-        {:ok, joined} = OutlineServer.join(outline_id, editor)
+        {:ok, joined} = Server.join(outline_id, editor)
         send(test, {:joined, self(), joined})
         relay(test, server)
 
       :leave ->
-        OutlineServer.leave(server)
+        Server.leave(server)
         relay(test, server)
 
-      {OutlineServer, _outline_id, event} ->
+      {Server, _outline_id, event} ->
         send(test, {:stream, self(), event})
         relay(test, server)
     end

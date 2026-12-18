@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerHistoryTest do
+defmodule Listic.Organize.Outline.ServerHistoryTest do
   # Nicht async: Der Test stellt die Verweildauer des Verlaufs für alle
   # Listen-Prozesse um, die er startet.
   use Listic.DataCase, async: false
@@ -11,13 +11,13 @@ defmodule Listic.OutlineServerHistoryTest do
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
 
   setup do
-    previous = Application.get_env(:listic, Listic.OutlineServer)
-    Application.put_env(:listic, Listic.OutlineServer, history_ms: 0)
+    previous = Application.get_env(:listic, Listic.Organize.Outline.Server)
+    Application.put_env(:listic, Listic.Organize.Outline.Server, history_ms: 0)
 
     on_exit(fn ->
       if previous,
-        do: Application.put_env(:listic, Listic.OutlineServer, previous),
-        else: Application.delete_env(:listic, Listic.OutlineServer)
+        do: Application.put_env(:listic, Listic.Organize.Outline.Server, previous),
+        else: Application.delete_env(:listic, Listic.Organize.Outline.Server)
     end)
   end
 

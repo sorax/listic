@@ -1,8 +1,8 @@
-defmodule Listic.OutlineStore do
+defmodule Listic.Organize.Outline.Store do
   @moduledoc """
   Lädt den Stand einer Liste aus der Datenbank und schreibt ihn zurück.
 
-  Die Brücke zwischen dem Stand des Sync-Kerns (`Listic.Sync.State`) und den
+  Die Brücke zwischen dem Stand des Sync-Kerns (`Listic.Organize.Outline.Sync.State`) und den
   Ash-Ressourcen in `Listic.Organize`. Der Listen-Prozess lädt beim Start
   über `load/1` und schreibt über `save/4`.
 
@@ -25,7 +25,7 @@ defmodule Listic.OutlineStore do
 
   alias Listic.Organize
   alias Listic.Organize.Item
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Sync.State
 
   # Wie lange ein gelöschter Eintrag wiederherstellbar bleibt.
   @retention_days 30

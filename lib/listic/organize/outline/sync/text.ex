@@ -1,4 +1,4 @@
-defmodule Listic.Sync.Text do
+defmodule Listic.Organize.Outline.Sync.Text do
   @moduledoc """
   Deltas auf einzeiligem Klartext, gezählt in UTF-16-Einheiten wie in
   JavaScript und in `delta`.

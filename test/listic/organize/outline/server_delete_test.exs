@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerDeleteTest do
+defmodule Listic.Organize.Outline.ServerDeleteTest do
   @moduledoc """
   Löschen und Wiederherstellen an der Schnittstelle des Listen-Prozesses:
   Ersatz-Eintrag, Cursor im gelöschten Zweig, Ablehnungen und Einträge, die
@@ -10,7 +10,7 @@ defmodule Listic.OutlineServerDeleteTest do
 
   alias Listic.Editor
   alias Listic.Organize
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}

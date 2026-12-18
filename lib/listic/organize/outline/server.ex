@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServer do
+defmodule Listic.Organize.Outline.Server do
   @moduledoc """
   Der Listen-Prozess: einer pro geöffneter Liste.
 
@@ -11,14 +11,14 @@ defmodule Listic.OutlineServer do
   ## Der Strom
 
   Alles, was der Listen-Prozess einer Verbindung mitteilt, kommt als
-  Nachricht `{Listic.OutlineServer, outline_id, event}` in der Reihenfolge,
+  Nachricht `{Listic.Organize.Outline.Server, outline_id, event}` in der Reihenfolge,
   in der er es verarbeitet hat. `event` ist eines von:
 
   - `{:accepted, %{revision: r, id: kennung, change: change, sender: %{connection: id, editor: editor}}}`:
     eine angenommene Änderung in ihrer endgültigen Fassung, an alle
     Verbindungen, auch an den Absender.
   - `{:rejected, %{id: kennung, reason: reason}}`: die Ablehnung einer
-    eigenen Änderung, nur an den Absender (Gründe in `Listic.Sync`;
+    eigenen Änderung, nur an den Absender (Gründe in `Listic.Organize.Outline.Sync`;
     `:id_unverified`, wenn sich nicht prüfen ließ, ob eine neue ID
     frei ist).
   - `:stale`: Prozess-Kennung oder Verlauf passen nicht zu einer eingereichten
@@ -40,7 +40,7 @@ defmodule Listic.OutlineServer do
   nur an, wenn die neue ID weder in seinem Stand noch in der Datenbank
   vergeben ist und kein anderer Listen-Prozess sie schon angenommen hat;
   sonst lehnt er es mit `:id_taken` ab. Dafür trägt er jede ID, die er
-  annimmt, bis zu seinem Ende in `Listic.ItemIdRegistry` ein. So kann eine
+  annimmt, bis zu seinem Ende in `Listic.Organize.Outline.ItemIdRegistry` ein. So kann eine
   neue ID das Schreiben seiner Liste nicht dauerhaft scheitern lassen.
 
   Lässt ein Verschmelzen einen Eintrag verschwinden, trägt der Listen-Prozess
@@ -51,7 +51,7 @@ defmodule Listic.OutlineServer do
 
   ## Speichern
 
-  Der Listen-Prozess schreibt seinen Stand über `Listic.OutlineStore` nach
+  Der Listen-Prozess schreibt seinen Stand über `Listic.Organize.Outline.Store` nach
   Postgres: 2 Sekunden nach der letzten Änderung, bei andauernden Änderungen
   spätestens 5 Sekunden nach der ersten ungeschriebenen, sofort, wenn die
   letzte Verbindung geht, und beim geordneten Herunterfahren. Schlägt das
@@ -63,7 +63,7 @@ defmodule Listic.OutlineServer do
   geschrieben ist. Bis dahin bleiben Prozess-Kennung und Verlauf erhalten.
   Endet eine der Registries, bei denen er angemeldet ist, endet er mit ihr und
   schreibt dabei wie beim Herunterfahren; das nächste Beitreten startet einen
-  neuen (`Listic.OutlineServer.Supervisor`).
+  neuen (`Listic.Organize.Outline.Supervisor`).
 
   Jeder Schreibversuch meldet das Telemetrie-Ereignis
   `[:listic, :outline_server, :save]` mit den Metadaten `outline_id` und
@@ -73,7 +73,7 @@ defmodule Listic.OutlineServer do
 
   Alle Zeiten in Millisekunden, mit ihren Standardwerten:
 
-      config :listic, Listic.OutlineServer,
+      config :listic, Listic.Organize.Outline.Server,
         history_ms: 60_000,
         save_delay_ms: 2_000,
         save_max_delay_ms: 5_000,
@@ -87,13 +87,13 @@ defmodule Listic.OutlineServer do
   require Logger
 
   alias Listic.Editor
-  alias Listic.OutlineStore
-  alias Listic.Sync
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Store
+  alias Listic.Organize.Outline.Sync
+  alias Listic.Organize.Outline.Sync.State
 
-  @registry Listic.OutlineRegistry
-  @item_ids Listic.ItemIdRegistry
-  @supervisor Listic.OutlineSupervisor
+  @registry Listic.Organize.Outline.Registry
+  @item_ids Listic.Organize.Outline.ItemIdRegistry
+  @supervisor Listic.Organize.Outline.ServerSupervisor
   @join_attempts 3
 
   @typedoc "Eine Verbindung, wie sie Beitreten und der Strom nennen."
@@ -189,7 +189,7 @@ defmodule Listic.OutlineServer do
   end
 
   defp start(outline_id) do
-    with {:ok, state} <- OutlineStore.load(outline_id) do
+    with {:ok, state} <- Store.load(outline_id) do
       case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {outline_id, state}}) do
         {:ok, server} -> {:ok, server}
         {:error, {:already_started, server}} -> {:ok, server}
@@ -381,7 +381,7 @@ defmodule Listic.OutlineServer do
   end
 
   defp attempt_save(server) do
-    OutlineStore.save(server.outline_id, server.written, server.state, server.changed_at)
+    Store.save(server.outline_id, server.written, server.state, server.changed_at)
   rescue
     exception -> {:error, exception}
   catch
@@ -479,7 +479,7 @@ defmodule Listic.OutlineServer do
   end
 
   defp check_id_unwritten(server, id) do
-    if OutlineStore.item_id_taken?(id) do
+    if Store.item_id_taken?(id) do
       Registry.unregister(@item_ids, id)
       {:error, :id_taken}
     else

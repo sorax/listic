@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerTest do
+defmodule Listic.Organize.Outline.ServerTest do
   use Listic.DataCase, async: true
 
   import Listic.ConnectionHelpers
@@ -7,9 +7,9 @@ defmodule Listic.OutlineServerTest do
   alias Listic.Organize
   alias Listic.Organize.Item
   alias Listic.Organize.Outline
-  alias Listic.OutlineServer
-  alias Listic.Sync
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Server
+  alias Listic.Organize.Outline.Sync
+  alias Listic.Organize.Outline.Sync.State
 
   @alice %Editor{id: "e-alice", name: "Alice", color: "#dc2626"}
   @bob %Editor{id: "e-bob", name: "Bob", color: "#2563eb"}
@@ -25,7 +25,7 @@ defmodule Listic.OutlineServerTest do
       gone =
         seed_item(outline, %{text: "weg", position: 2, deleted_at: DateTime.utc_now()})
 
-      assert {:ok, joined} = OutlineServer.join(outline.id, @alice)
+      assert {:ok, joined} = Server.join(outline.id, @alice)
 
       assert %{connection: connection, revision: 0, process: process} = joined
       assert is_binary(connection) and is_binary(process)
@@ -60,10 +60,10 @@ defmodule Listic.OutlineServerTest do
     test "eine unbekannte Listen-ID ergibt einen Fehler, und es läuft kein Prozess dafür" do
       unknown = Ecto.UUID.generate()
 
-      assert OutlineServer.join(unknown, @alice) == {:error, :not_found}
-      assert OutlineServer.join("keine-uuid", @alice) == {:error, :not_found}
-      assert Registry.lookup(Listic.OutlineRegistry, unknown) == []
-      assert Registry.lookup(Listic.OutlineRegistry, "keine-uuid") == []
+      assert Server.join(unknown, @alice) == {:error, :not_found}
+      assert Server.join("keine-uuid", @alice) == {:error, :not_found}
+      assert Registry.lookup(Listic.Organize.Outline.Registry, unknown) == []
+      assert Registry.lookup(Listic.Organize.Outline.Registry, "keine-uuid") == []
     end
 
     test "gleichzeitige Verbindungen zu einer noch nicht laufenden Liste erreichen denselben Prozess" do
@@ -79,7 +79,7 @@ defmodule Listic.OutlineServerTest do
       unknown = Ecto.UUID.generate()
 
       assert join_at_once(unknown, 8) == List.duplicate({:error, :not_found}, 8)
-      assert Registry.lookup(Listic.OutlineRegistry, unknown) == []
+      assert Registry.lookup(Listic.Organize.Outline.Registry, unknown) == []
     end
 
     test "endet der Listen-Prozess, während eine Verbindung beitritt, startet das Beitreten einen neuen" do
@@ -90,7 +90,7 @@ defmodule Listic.OutlineServerTest do
       # Der Prozess nimmt das Beitreten an, beantwortet es aber nicht mehr.
       :sys.suspend(server)
       :erlang.trace(server, true, [:receive])
-      joining = Task.async(fn -> OutlineServer.join(outline.id, @bob) end)
+      joining = Task.async(fn -> Server.join(outline.id, @bob) end)
       assert_receive {:trace, ^server, :receive, {:"$gen_call", _from, {:join, @bob}}}
       GenServer.stop(server)
 
@@ -587,7 +587,7 @@ defmodule Listic.OutlineServerTest do
       for _index <- 1..count do
         Task.async(fn ->
           receive do
-            :go -> OutlineServer.join(outline_id, @alice)
+            :go -> Server.join(outline_id, @alice)
           end
         end)
       end

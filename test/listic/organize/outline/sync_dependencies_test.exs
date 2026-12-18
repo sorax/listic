@@ -1,4 +1,4 @@
-defmodule Listic.SyncDependenciesTest do
+defmodule Listic.Organize.Outline.SyncDependenciesTest do
   use ExUnit.Case, async: true
 
   # Der Sync-Kern ist reines Elixir: Er ruft weder Ash noch die Datenbank
@@ -15,10 +15,11 @@ defmodule Listic.SyncDependenciesTest do
     core =
       Enum.filter(
         modules,
-        &(&1 == Listic.Sync or String.starts_with?(inspect(&1), "Listic.Sync."))
+        &(&1 == Listic.Organize.Outline.Sync or
+            String.starts_with?(inspect(&1), "Listic.Organize.Outline.Sync."))
       )
 
-    assert Listic.Sync.State in core
+    assert Listic.Organize.Outline.Sync.State in core
 
     for module <- core, {callee, function, _arity} <- imports(module) do
       name = inspect(callee)

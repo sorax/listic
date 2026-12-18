@@ -3,7 +3,7 @@ defmodule ListicWeb.OutlineLive.Show do
   Seite einer Liste.
 
   Der LiveView-Prozess ist die Verbindung zum Listen-Prozess
-  (`Listic.OutlineServer`). Er tritt nicht von sich aus bei: Das Beitreten
+  (`Listic.Organize.Outline.Server`). Er tritt nicht von sich aus bei: Das Beitreten
   löst der Hook aus, und den Stand bekommt der Hook als Antwort. Den Baum
   zeichnet allein der Hook; der Server zeichnet ihn nicht vor.
 
@@ -12,7 +12,7 @@ defmodule ListicWeb.OutlineLive.Show do
   - `"join"`: tritt der Liste bei. Die Antwort nennt `connection`,
     `process`, `revision`, alle Verbindungen `connections` mit `id`,
     `editor` und `cursor` und den vollen Stand `state` in seiner JSON-Form
-    (`Listic.Sync.State.to_wire/1`).
+    (`Listic.Organize.Outline.Sync.State.to_wire/1`).
   - `"submit"`: reicht eine Änderung mit `id`, `process`, `revision` und
     `change` ein. Es gibt keine Antwort; das Ergebnis kommt im Strom.
   - `"cursor"`: meldet den eigenen Cursor mit `process`, `revision` und
@@ -51,8 +51,8 @@ defmodule ListicWeb.OutlineLive.Show do
   import ListicWeb.OutlineComponents
 
   alias Listic.Organize
-  alias Listic.OutlineServer
-  alias Listic.Sync.State
+  alias Listic.Organize.Outline.Server
+  alias Listic.Organize.Outline.Sync.State
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -77,7 +77,7 @@ defmodule ListicWeb.OutlineLive.Show do
 
   @impl true
   def handle_event("join", _params, socket) do
-    {:ok, joined} = OutlineServer.join(socket.assigns.outline.id, socket.assigns.current_editor)
+    {:ok, joined} = Server.join(socket.assigns.outline.id, socket.assigns.current_editor)
 
     reply = %{
       "connection" => joined.connection,
@@ -97,7 +97,7 @@ defmodule ListicWeb.OutlineLive.Show do
   end
 
   def handle_event("submit", params, %{assigns: %{server: server}} = socket) do
-    OutlineServer.submit(server, %{
+    Server.submit(server, %{
       id: params["id"],
       process: params["process"],
       revision: params["revision"],
@@ -108,7 +108,7 @@ defmodule ListicWeb.OutlineLive.Show do
   end
 
   def handle_event("cursor", params, %{assigns: %{server: server}} = socket) do
-    OutlineServer.report_cursor(server, %{
+    Server.report_cursor(server, %{
       process: params["process"],
       revision: params["revision"],
       cursor: cursor_from_wire(params["cursor"])
@@ -143,7 +143,7 @@ defmodule ListicWeb.OutlineLive.Show do
   # Der Strom des Listen-Prozesses geht in unveränderter Reihenfolge an den
   # Hook.
   @impl true
-  def handle_info({OutlineServer, _outline_id, event}, socket) do
+  def handle_info({Server, _outline_id, event}, socket) do
     {:noreply,
      socket
      |> track_connections(event)

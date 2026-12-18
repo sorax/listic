@@ -11,12 +11,12 @@ defmodule ListicWeb.OutlineLive.ServerLifecycleTest do
   alias Listic.Organize
 
   setup do
-    previous = Application.get_env(:listic, Listic.OutlineServer)
+    previous = Application.get_env(:listic, Listic.Organize.Outline.Server)
 
     on_exit(fn ->
       if previous,
-        do: Application.put_env(:listic, Listic.OutlineServer, previous),
-        else: Application.delete_env(:listic, Listic.OutlineServer)
+        do: Application.put_env(:listic, Listic.Organize.Outline.Server, previous),
+        else: Application.delete_env(:listic, Listic.Organize.Outline.Server)
     end)
 
     outline = Organize.create_outline!()
@@ -91,10 +91,10 @@ defmodule ListicWeb.OutlineLive.ServerLifecycleTest do
   defp close(view), do: GenServer.stop(view.pid, {:shutdown, :closed})
 
   defp outline_server(outline),
-    do: GenServer.whereis({:via, Registry, {Listic.OutlineRegistry, outline.id}})
+    do: GenServer.whereis({:via, Registry, {Listic.Organize.Outline.Registry, outline.id}})
 
   defp configure(options) do
-    current = Application.get_env(:listic, Listic.OutlineServer, [])
-    Application.put_env(:listic, Listic.OutlineServer, Keyword.merge(current, options))
+    current = Application.get_env(:listic, Listic.Organize.Outline.Server, [])
+    Application.put_env(:listic, Listic.Organize.Outline.Server, Keyword.merge(current, options))
   end
 end

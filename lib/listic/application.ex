@@ -12,7 +12,7 @@ defmodule Listic.Application do
       Listic.Repo,
       {DNSCluster, query: Application.get_env(:listic, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Listic.PubSub},
-      Listic.OutlineServer.Supervisor,
+      Listic.Organize.Outline.Supervisor,
       # Start to serve requests, typically the last entry
       ListicWeb.Endpoint
     ]

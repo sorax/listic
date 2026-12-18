@@ -1,4 +1,4 @@
-defmodule Listic.OutlineServerCursorTest do
+defmodule Listic.Organize.Outline.ServerCursorTest do
   @moduledoc """
   Cursor an der Schnittstelle des Listen-Prozesses: melden, nachziehen,
   verteilen, verwerfen, beim Beitreten nennen und beim Gehen entfernen.
