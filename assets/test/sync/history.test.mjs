@@ -799,6 +799,75 @@ describe("ein Schritt entfällt, der eine fremde Änderung überschreiben würde
     }
   })
 
+  test("Löschen als Umkehrung entfällt, wenn ein anderer einen Eintrag darunter ändert, den ein jüngerer, selbst entfallener Schritt verschwinden ließe", () => {
+    const sync = restoredBranch()
+    const item = sync.split({item: "c", position: 3})
+    drain(sync)
+
+    foreign(sync, 3, {type: "check", item, value: true})
+
+    assert.equal(sync.undo(), false)
+    assert.deepEqual(tree(sync), [
+      ["a", "Milch", false],
+      [
+        "b",
+        "Brot",
+        false,
+        [
+          ["c", "But", false],
+          [item, "ter", true],
+          ["d", "Käse", false],
+        ],
+      ],
+      ["e", "Eier", false],
+    ])
+  })
+
+  test("Löschen als Umkehrung bleibt, wenn ein anderer einen Eintrag außerhalb verschiebt, den ein jüngerer, entfallener Schritt in den Zweig zurückbrächte", () => {
+    const sync = restoredBranch()
+    sync.move({item: "c", parent: null, after: "e"})
+    drain(sync)
+
+    foreign(sync, 3, {type: "move", item: "c", parent: null, after: "a"})
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(drain(sync), [{type: "delete", item: "b", replacement: uuid(1)}])
+    assert.deepEqual(tree(sync), [
+      ["a", "Milch", false],
+      ["c", "Butter", false],
+      ["e", "Eier", false],
+    ])
+  })
+
+  test("ein jüngerer Schritt, der bleibt, gilt weiter, und der Schritt unter dem entfallenen gilt auf dem geteilten Stand", () => {
+    const {sync, clock} = loaded([{id: "a", text: ""}])
+    sync.edit("a", [{insert: "Milch und Brot"}], {target: "a", anchor: 14, head: 14})
+    const item = sync.split({item: "a", position: 5})
+    clock.advance(2000)
+    sync.edit("a", [{retain: 5}, {insert: " frisch"}], {target: "a", anchor: 12, head: 12})
+    drain(sync)
+
+    foreign(sync, 4, {type: "check", item, value: true})
+
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(drain(sync), [textChange("a", [{retain: 5}, {delete: 7}])])
+    assert.equal(sync.undo(), true)
+    assert.deepEqual(drain(sync), [
+      {
+        type: "text",
+        edits: [
+          {target: "a", delta: [{delete: 5}]},
+          {target: item, delta: [{delete: 9}]},
+        ],
+      },
+    ])
+    assert.deepEqual(tree(sync), [
+      ["a", "", false],
+      [item, "", true],
+    ])
+    assert.equal(sync.undo(), false)
+  })
+
   test("die Regeln gelten auch für wiederholbare Schritte", () => {
     const {sync} = loaded([{id: "a", text: "Milch"}])
     sync.check({item: "a", value: true})
@@ -895,13 +964,15 @@ describe("Aufwand einer fremden Änderung im Verlauf", () => {
   // davor eingerückt. Durch den Verlauf braucht eine fremde Änderung damit
   // rund eine Millisekunde; eine Kopie des Stands je Änderung im Verlauf
   // kostete ein Vielfaches der Schranke.
-  test("eine fremde Änderung kopiert nicht den Stand je Änderung im Verlauf", () => {
+  function longHistory() {
     const items = Array.from({length: 300}, (_, index) => ({id: uuid(100_000 + index), text: `Eintrag ${index}`}))
     const {sync} = loaded(items)
+    const created = []
     let previous = uuid(100_299)
 
     for (let index = 0; index < 1000; index++) {
       const item = sync.create({parent: null, after: previous})
+      created.push(item)
       drain(sync)
       if (index % 5 === 4) {
         sync.move({item, parent: previous, after: null})
@@ -911,15 +982,37 @@ describe("Aufwand einer fremden Änderung im Verlauf", () => {
       }
     }
 
-    const revision = 1201
+    return {sync, created}
+  }
+
+  // Der Median der Zeit je fremder Änderung aus `change(index)` über 21
+  // fremde Änderungen ab Revision 1201.
+  function medianTime(sync, change) {
     const times = []
     for (let index = 0; index < 21; index++) {
       const start = performance.now()
-      foreign(sync, revision + index, textChange(uuid(100_000 + (index % 5)), [{insert: "x"}]))
+      foreign(sync, 1201 + index, change(index))
       times.push(performance.now() - start)
     }
 
-    const median = times.toSorted((one, other) => one - other)[10]
+    return times.toSorted((one, other) => one - other)[10]
+  }
+
+  test("eine fremde Änderung kopiert nicht den Stand je Änderung im Verlauf", () => {
+    const {sync} = longHistory()
+
+    const median = medianTime(sync, (index) => textChange(uuid(100_000 + (index % 5)), [{insert: "x"}]))
+    assert.ok(median < 10, `Median ${median.toFixed(1)} ms je fremder Änderung`)
+  })
+
+  // Jedes fremde Abhaken lässt hier das Löschen als Umkehrung eines frühen
+  // eigenen Anlegens entfallen.
+  test("eine fremde Änderung, die einen alten Schritt entfallen lässt, kopiert nicht den Stand je Änderung im Verlauf", () => {
+    const {sync, created} = longHistory()
+
+    const median = medianTime(sync, (index) => ({type: "check", item: created[index], value: true}))
+    assert.equal(sync.undo(), true)
+    assert.equal(drain(sync).at(-1).item, created.at(-1))
     assert.ok(median < 10, `Median ${median.toFixed(1)} ms je fremder Änderung`)
   })
 })

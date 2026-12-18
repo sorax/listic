@@ -44,7 +44,7 @@ import {
   toWire,
 } from "./state.mjs"
 import {Shape} from "./shape.mjs"
-import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
+import {applyDelta, composeDeltas, invertDelta, splitText} from "./text.mjs"
 
 // Die längste Pause in Millisekunden, nach der Tippen noch zum selben
 // Schritt gehört.
@@ -533,57 +533,15 @@ export class Sync {
   // bisher angezeigten Stand `before`, getrennt durch die rückgängig
   // machbaren und die wiederholbaren Schritte, jeweils vom jüngsten zum
   // ältesten. Ein Schritt, der die fremde Änderung überschreiben würde
-  // (`overwrites`), entfällt danach (`#drop`).
+  // (`overwrites`), entfällt; die älteren werden dabei nachgezogen, als wäre
+  // er rückgängig gemacht und gleich wiederholt worden (`passThroughSteps`).
   #passThroughHistory(changes, before) {
-    const undoable = passThroughSteps(changes, this.#undoable, {shape: new Shape(before)})
-    const redoable = passThroughSteps(changes, this.#redoable, {shape: new Shape(before)})
-    this.#undoable = this.#drop(this.#undoable, undoable)
-    this.#redoable = this.#drop(this.#redoable, redoable)
+    const newItemId = this.#newItemId
+    const undoable = passThroughSteps(changes, this.#undoable, {shape: new Shape(before), newItemId})
+    const redoable = passThroughSteps(changes, this.#redoable, {shape: new Shape(before), newItemId})
+    this.#undoable = this.#undoable.filter((step) => !undoable.has(step))
+    this.#redoable = this.#redoable.filter((step) => !redoable.has(step))
     if (this.#typing && !this.#undoable.includes(this.#typing.step)) this.#typing = null
-  }
-
-  // Nimmt die Schritte `dropped` aus dem Stapel `steps`, der auf dem
-  // angezeigten Stand beginnt, und gibt die übrigen zurück. Die ursprüngliche
-  // Änderung eines entfallenen Schritts bleibt bestehen; die älteren Schritte
-  // sind aber so formuliert, als wäre sie zurückgenommen. Sie werden deshalb
-  // an der Umkehrung der entfallenen Umkehrung nachgezogen, als wäre der
-  // Schritt rückgängig gemacht und gleich wiederholt worden. Den Stand der
-  // Schritte rechnet es nur bis zum ältesten entfallenen nach.
-  //
-  // Die Änderungen der Schritte gelten dabei wie in der Anzeige
-  // (`applyAnyway`): Ein Verschmelzen entfällt gerade dann, wenn ein anderer
-  // den verschwindenden Eintrag verschoben hat, und steht er danach nicht
-  // mehr direkt unter dem Ziel, gilt es streng genommen nicht mehr. Seine
-  // Umkehrung, das Teilen samt Verschieben an den Platz, an den der andere
-  // ihn gelegt hat, zieht die älteren Schritte trotzdem nach.
-  #drop(steps, dropped) {
-    if (dropped.size === 0) return steps
-
-    const youngestFirst = steps.toReversed()
-    const oldest = youngestFirst.findLastIndex((step) => dropped.has(step))
-    let state = this.#display
-
-    for (const [index, step] of youngestFirst.slice(0, oldest + 1).entries()) {
-      if (!dropped.has(step)) {
-        state = step.changes.reduce(applyLoosely, state)
-        continue
-      }
-
-      const redo = []
-      for (const change of step.changes) {
-        const result = applyAnyway(state, change)
-        if (!result.ok) continue
-        const inverse = inverseChanges(change, state, result.state, this.#newItemId)
-        if (!inverse.every(wellFormed)) continue
-        redo.unshift(...inverse)
-        state = result.state
-      }
-
-      passThroughSteps(redo, youngestFirst.slice(index + 1).toReversed())
-      state = redo.reduce(applyLoosely, state)
-    }
-
-    return steps.filter((step) => !dropped.has(step))
   }
 
   // Reiht eine neue eigene Änderung, die kein Tippen ist, als eigene
@@ -940,36 +898,141 @@ function samePlace(one, other) {
 // Änderung, die zu dieser Kennung gehört.
 //
 // Ist `shape` die Gestalt des Stands, auf dem der jüngste Schritt vor dem
-// Nachziehen formuliert ist, gibt es die Schritte zurück, die die erste der
-// Änderungen überschreiben würden (`overwrites`); sonst keine. Die Gestalt
-// nimmt dabei jede Änderung der Schritte auf, so dass sie stets den Stand
-// zeigt, auf dem die nächste formuliert ist. Ein Stand je Änderung kostete
-// dagegen eine Kopie aller Einträge, und das bei jeder fremden Änderung für
-// den ganzen Verlauf.
-function passThroughSteps(changes, steps, {until, shape} = {}) {
-  const overwriting = new Set()
+// Nachziehen formuliert ist, entfällt jeder Schritt, der die erste der
+// Änderungen überschreiben würde (`overwrites`); zurück kommen die
+// entfallenen Schritte, sonst keine. Die Gestalt nimmt dazu jeden Schritt
+// auf, der bleibt, so dass sie stets den Stand zeigt, auf dem der nächste
+// formuliert ist; ein Stand je Änderung kostete dagegen eine Kopie aller
+// Einträge, und das bei jeder fremden Änderung für den ganzen Verlauf.
+//
+// Die ursprüngliche Änderung eines entfallenen Schritts bleibt bestehen; die
+// älteren Schritte sind aber so formuliert, als wäre sie zurückgenommen. Sie
+// werden deshalb zuerst an der Umkehrung der entfallenen Umkehrung
+// nachgezogen, als wäre der Schritt vor der fremden Änderung rückgängig
+// gemacht und gleich wiederholt worden, und erst danach an den Änderungen.
+// Die Gestalt und die Änderungen bleiben dafür auf dem Stand vor dem
+// entfallenen Schritt, in dem seine ursprüngliche Änderung weiter besteht;
+// an ihm wird auch geprüft, ob ein älterer Schritt entfällt. Jedes Löschen
+// in der Umkehrung bekommt eine frische Ersatz-ID von `newItemId`.
+function passThroughSteps(changes, steps, {until, shape, newItemId} = {}) {
+  const dropped = new Set()
   let current = changes
+  // Die Umkehrungen der Umkehrungen entfallener Schritte, formuliert auf dem
+  // Stand, auf dem der nächste Schritt formuliert ist.
+  let redo = []
 
   for (const step of steps.toReversed()) {
-    for (const [index, change] of step.changes.entries()) {
-      if (until !== undefined && step.owners[index] === until) return overwriting
+    const ahead = current
+    const fork = shape?.fork()
+    const inverses = []
+    let overwriting = false
 
-      if (shape !== undefined) {
-        if (overwrites(change, current[0], shape)) overwriting.add(step)
-        shape.apply(change)
+    for (const [index, change] of step.changes.entries()) {
+      if (until !== undefined && step.owners[index] === until) return dropped
+
+      const [redoAfter, own] = passThrough(redo, change)
+      redo = redoAfter
+
+      if (fork) {
+        overwriting ||= overwrites(own, current[0], fork)
+        inverses.push(applyInverted(fork, own))
       }
 
-      let after = change
-      current = current.map((other) => {
-        const [otherAfter, changeAfter] = transform(other, after)
-        after = changeAfter
-        return otherAfter
-      })
-      step.changes[index] = after
+      const [currentAfter, ownAfter] = passThrough(current, own)
+      current = currentAfter
+      step.changes[index] = ownAfter
+    }
+
+    if (overwriting) {
+      dropped.add(step)
+      current = ahead
+      const made = inverses.map((inverse) => inverse(newItemId))
+      redo = [...redo, ...made.toReversed().flat()]
+    } else {
+      fork?.commit()
     }
   }
 
-  return overwriting
+  return dropped
+}
+
+// Zieht die Änderung `change` an den Änderungen `changes` nach, die der Reihe
+// nach auf demselben Stand wie sie gelten. Gibt die Änderungen in der Fassung
+// nach ihr und sie in der Fassung nach den Änderungen zurück.
+function passThrough(changes, change) {
+  let after = change
+  const others = changes.map((other) => {
+    const [otherAfter, changeAfter] = transform(other, after)
+    after = changeAfter
+    return otherAfter
+  })
+  return [others, after]
+}
+
+// Wendet eine Änderung wie `applyAnyway` auf die Gestalt an und gibt eine
+// Funktion zurück, die aus einer Quelle frischer Ersatz-IDs ihre Umkehrung
+// bildet wie `inverseChanges`: die Änderungen, die sie auf dem Stand danach
+// zurücknehmen. Die Umkehrung steht fest, sobald die Änderung angewendet ist;
+// nur die Ersatz-ID eines Löschens entsteht erst beim Aufruf. Gilt die
+// Änderung nicht oder wäre die Umkehrung nicht richtig aufgebaut, ist die
+// Umkehrung leer.
+function applyInverted(shape, change) {
+  const texts = change.type === "text" ? change.edits.map(({target}) => shape.text(target)) : null
+  const before = typeof change.item === "string" ? shape.item(change.item) : undefined
+  const place = before && (change.type === "move" || change.type === "merge") ? shape.placeOf(change.item) : null
+
+  if (!shape.apply(change)) return () => []
+
+  const valid = (changes) => (changes.every(wellFormed) ? changes : [])
+  let inverse
+
+  switch (change.type) {
+    case "text": {
+      const edits = change.edits.map(({target, delta}, index) => ({target, delta: invertDelta(delta, texts[index])}))
+      inverse = [{type: "text", edits}]
+      break
+    }
+    case "create":
+    case "restore":
+      return (newItemId) => valid([{type: "delete", item: change.item, replacement: newItemId()}])
+    case "delete":
+      inverse = [{type: "restore", item: change.item}]
+      break
+    case "check":
+      inverse = [{type: "check", item: change.item, value: before.checked}]
+      break
+    case "move":
+      inverse = [{type: "move", item: change.item, ...place}]
+      break
+    case "split":
+      inverse = [{type: "merge", item: change.new_item, target: change.item, position: change.position}]
+      break
+    case "merge":
+      inverse = unmergeOn(change, shape, place, before.checked)
+      break
+  }
+
+  const changes = valid(inverse)
+  return () => changes
+}
+
+// Die Umkehrung eines Verschmelzens wie `unmerge`, auf der Gestalt danach:
+// Teilen an der früheren Stelle mit der früheren ID; legt das Teilen den
+// Eintrag woanders hin als an seinen früheren Platz `place`, folgt ein
+// Verschieben dorthin, und war er abgehakt, ein Abhaken.
+function unmergeOn({item, target, position}, shape, place, checked) {
+  const split = {type: "split", item: target, position, new_item: item}
+  const changes = [split]
+
+  if (splitText(shape.text(target), position).ok) {
+    const resplit = shape.visibleChildren(target)
+      ? {parent: target, after: null}
+      : {parent: shape.item(target).parent, after: target}
+    if (!samePlace(resplit, place)) changes.push({type: "move", item, ...place})
+  }
+
+  if (checked) changes.push({type: "check", item, value: true})
+  return changes
 }
 
 // Ob die eigene Änderung `own` aus einem Schritt die fremde Änderung
@@ -1016,13 +1079,6 @@ function touchesBranch(change, item, shape) {
     default:
       return inBranch(change.item)
   }
-}
-
-// Wendet eine Änderung an wie `applyAnyway`, wenn sie so gilt; sonst bleibt
-// der Stand.
-function applyLoosely(state, change) {
-  const result = applyAnyway(state, change)
-  return result.ok ? result.state : state
 }
 
 // Der Cursor an der Stelle, an der eine Text-Änderung in ihrem letzten Ziel
