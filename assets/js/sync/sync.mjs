@@ -28,10 +28,8 @@
 // `load`.
 
 import {
+  applyAnyway,
   applyChange,
-  applyMergeAnyway,
-  applySplitToDeleted,
-  applyTextToDeleted,
   transform,
   transformCursor,
   wellFormed,
@@ -42,15 +40,11 @@ import {
   fromWire,
   isDeleted,
   itemAbove,
-  selfAndAncestors,
   textOf,
   toWire,
 } from "./state.mjs"
+import {Shape} from "./shape.mjs"
 import {applyDelta, composeDeltas, invertDelta} from "./text.mjs"
-
-// Gründe, aus denen ein wartendes Verschmelzen in der Anzeige trotzdem gilt
-// (`applyAnyway`).
-const ANYWAY = ["has_children", "not_above"]
 
 // Die längste Pause in Millisekunden, nach der Tippen noch zum selben
 // Schritt gehört.
@@ -541,8 +535,10 @@ export class Sync {
   // ältesten. Ein Schritt, der die fremde Änderung überschreiben würde
   // (`overwrites`), entfällt danach (`#drop`).
   #passThroughHistory(changes, before) {
-    this.#undoable = this.#drop(this.#undoable, passThroughSteps(changes, this.#undoable, {state: before}))
-    this.#redoable = this.#drop(this.#redoable, passThroughSteps(changes, this.#redoable, {state: before}))
+    const undoable = passThroughSteps(changes, this.#undoable, {shape: new Shape(before)})
+    const redoable = passThroughSteps(changes, this.#redoable, {shape: new Shape(before)})
+    this.#undoable = this.#drop(this.#undoable, undoable)
+    this.#redoable = this.#drop(this.#redoable, redoable)
     if (this.#typing && !this.#undoable.includes(this.#typing.step)) this.#typing = null
   }
 
@@ -551,7 +547,8 @@ export class Sync {
   // Änderung eines entfallenen Schritts bleibt bestehen; die älteren Schritte
   // sind aber so formuliert, als wäre sie zurückgenommen. Sie werden deshalb
   // an der Umkehrung der entfallenen Umkehrung nachgezogen, als wäre der
-  // Schritt rückgängig gemacht und gleich wiederholt worden.
+  // Schritt rückgängig gemacht und gleich wiederholt worden. Den Stand der
+  // Schritte rechnet es nur bis zum ältesten entfallenen nach.
   //
   // Die Änderungen der Schritte gelten dabei wie in der Anzeige
   // (`applyAnyway`): Ein Verschmelzen entfällt gerade dann, wenn ein anderer
@@ -563,9 +560,10 @@ export class Sync {
     if (dropped.size === 0) return steps
 
     const youngestFirst = steps.toReversed()
+    const oldest = youngestFirst.findLastIndex((step) => dropped.has(step))
     let state = this.#display
 
-    for (const [index, step] of youngestFirst.entries()) {
+    for (const [index, step] of youngestFirst.slice(0, oldest + 1).entries()) {
       if (!dropped.has(step)) {
         state = step.changes.reduce(applyLoosely, state)
         continue
@@ -941,33 +939,24 @@ function samePlace(one, other) {
 // der Reihenfolge des Einreichens, mit `until` nur bis vor die erste
 // Änderung, die zu dieser Kennung gehört.
 //
-// Ist `state` der Stand, auf dem der jüngste Schritt vor dem Nachziehen
-// formuliert ist, gibt es die Schritte zurück, die die erste der Änderungen
-// überschreiben würden (`overwrites`); sonst keine.
-//
-// Den Stand, auf dem ein Schritt formuliert ist, braucht nur die Regel für
-// Löschen, und sie liest daraus nur, welche Einträge es gibt und wo sie
-// hängen. Die Änderungen der jüngeren Schritte werden deshalb erst vor einem
-// Löschen angewandt und nur, wenn eine darunter das ändert (`reshapes`).
-// Sonst kostete jede fremde Änderung eine Kopie des Stands je Änderung im
-// Verlauf.
-function passThroughSteps(changes, steps, {until, state} = {}) {
+// Ist `shape` die Gestalt des Stands, auf dem der jüngste Schritt vor dem
+// Nachziehen formuliert ist, gibt es die Schritte zurück, die die erste der
+// Änderungen überschreiben würden (`overwrites`); sonst keine. Die Gestalt
+// nimmt dabei jede Änderung der Schritte auf, so dass sie stets den Stand
+// zeigt, auf dem die nächste formuliert ist. Ein Stand je Änderung kostete
+// dagegen eine Kopie aller Einträge, und das bei jeder fremden Änderung für
+// den ganzen Verlauf.
+function passThroughSteps(changes, steps, {until, shape} = {}) {
   const overwriting = new Set()
   let current = changes
-  let pending = []
 
   for (const step of steps.toReversed()) {
     for (const [index, change] of step.changes.entries()) {
       if (until !== undefined && step.owners[index] === until) return overwriting
 
-      if (state !== undefined) {
-        if (change.type === "delete" && pending.some(reshapes)) {
-          state = pending.reduce(applyLoosely, state)
-          pending = []
-        }
-
-        if (overwrites(change, current[0], state)) overwriting.add(step)
-        pending.push(change)
+      if (shape !== undefined) {
+        if (overwrites(change, current[0], shape)) overwriting.add(step)
+        shape.apply(change)
       }
 
       let after = change
@@ -984,8 +973,8 @@ function passThroughSteps(changes, steps, {until, state} = {}) {
 }
 
 // Ob die eigene Änderung `own` aus einem Schritt die fremde Änderung
-// `foreign` überschreiben würde; beide sind auf dem Stand `state`
-// formuliert:
+// `foreign` überschreiben würde; beide sind auf dem Stand mit der Gestalt
+// `shape` formuliert:
 //
 // - Löschen, wenn die fremde den Eintrag oder einen darunter ändert, dorthin
 //   verschiebt oder dort anlegt.
@@ -994,10 +983,10 @@ function passThroughSteps(changes, steps, {until, state} = {}) {
 // - Verschmelzen, wenn die fremde den Eintrag, der dabei verschwindet,
 //   umhakt oder verschiebt. Fremder Text darin bleibt beim Verschmelzen
 //   erhalten.
-function overwrites(own, foreign, state) {
+function overwrites(own, foreign, shape) {
   switch (own.type) {
     case "delete":
-      return touchesBranch(foreign, own.item, state)
+      return touchesBranch(foreign, own.item, shape)
     case "move":
       return foreign.type === "move" && foreign.item === own.item
     case "check":
@@ -1009,12 +998,11 @@ function overwrites(own, foreign, state) {
   }
 }
 
-// Ob eine Änderung den Eintrag `item` oder einen Eintrag darunter im Stand
-// `state` ändert, einen Eintrag dorthin verschiebt oder dort anlegt. Text
-// ohne Wirkung zählt nicht.
-function touchesBranch(change, item, state) {
-  const inBranch = (id) =>
-    id !== null && id !== TITLE && state.items.has(id) && selfAndAncestors(state, id).includes(item)
+// Ob eine Änderung den Eintrag `item` oder einen Eintrag darunter in der
+// Gestalt `shape` ändert, einen Eintrag dorthin verschiebt oder dort anlegt.
+// Text ohne Wirkung zählt nicht.
+function touchesBranch(change, item, shape) {
+  const inBranch = (id) => id !== null && id !== TITLE && shape.has(id) && shape.selfAndAncestors(id).includes(item)
 
   switch (change.type) {
     case "text":
@@ -1028,26 +1016,6 @@ function touchesBranch(change, item, state) {
     default:
       return inBranch(change.item)
   }
-}
-
-// Ob eine Änderung Einträge anlegt oder ändert, wo Einträge hängen. Löschen
-// legt zwar womöglich den Ersatz-Eintrag an, den aber kein älterer Schritt
-// kennt.
-function reshapes(change) {
-  return ["create", "move", "split", "merge"].includes(change.type)
-}
-
-// Wendet eine Änderung an wie die Anzeige eine wartende (`#refresh`): Tippen
-// und Teilen gelten auch an einem gelöschten Eintrag, Verschmelzen auch, wenn
-// der Eintrag Unter-Einträge hat oder nicht mehr direkt unter dem Ziel steht.
-function applyAnyway(state, change) {
-  const result = applyChange(state, change)
-  if (result.ok) return result
-
-  if (result.error === "deleted_item" && change.type === "text") return applyTextToDeleted(state, change)
-  if (result.error === "deleted_item" && change.type === "split") return applySplitToDeleted(state, change)
-  if (ANYWAY.includes(result.error) && change.type === "merge") return applyMergeAnyway(state, change)
-  return result
 }
 
 // Wendet eine Änderung an wie `applyAnyway`, wenn sie so gilt; sonst bleibt

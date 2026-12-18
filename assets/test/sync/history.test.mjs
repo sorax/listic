@@ -888,3 +888,38 @@ describe("teilweise angenommene Schritte", () => {
     assert.deepEqual(drain(sync), [{type: "check", item: "b", value: false}])
   })
 })
+
+describe("Aufwand einer fremden Änderung im Verlauf", () => {
+  // Gemessen wird die Zeit je fremder Änderung bei 300 Einträgen und 1000
+  // Schritten: Anlegen mit Enter, jedes fünfte Mal mit Tab unter den Eintrag
+  // davor eingerückt. Durch den Verlauf braucht eine fremde Änderung damit
+  // rund eine Millisekunde; eine Kopie des Stands je Änderung im Verlauf
+  // kostete ein Vielfaches der Schranke.
+  test("eine fremde Änderung kopiert nicht den Stand je Änderung im Verlauf", () => {
+    const items = Array.from({length: 300}, (_, index) => ({id: uuid(100_000 + index), text: `Eintrag ${index}`}))
+    const {sync} = loaded(items)
+    let previous = uuid(100_299)
+
+    for (let index = 0; index < 1000; index++) {
+      const item = sync.create({parent: null, after: previous})
+      drain(sync)
+      if (index % 5 === 4) {
+        sync.move({item, parent: previous, after: null})
+        drain(sync)
+      } else {
+        previous = item
+      }
+    }
+
+    const revision = 1201
+    const times = []
+    for (let index = 0; index < 21; index++) {
+      const start = performance.now()
+      foreign(sync, revision + index, textChange(uuid(100_000 + (index % 5)), [{insert: "x"}]))
+      times.push(performance.now() - start)
+    }
+
+    const median = times.toSorted((one, other) => one - other)[10]
+    assert.ok(median < 10, `Median ${median.toFixed(1)} ms je fremder Änderung`)
+  })
+})
