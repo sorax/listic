@@ -46,7 +46,9 @@ export class Connection {
     this.#report = report
   }
 
-  // Ob ein Stand geladen ist und Eingaben und Strom gelten.
+  // Ob die Verbindung steht und auf ihr ein Stand geladen ist: Erst dann gilt
+  // der Strom, und erst dann geht eine Einreichung hinaus. Über Eingaben
+  // entscheidet `editable`; sie gelten auch ohne Verbindung.
   get joined() {
     return this.#joined
   }
