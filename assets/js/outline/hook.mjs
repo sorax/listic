@@ -42,16 +42,27 @@
 // landet.
 //
 // Mit der LiveView spricht er über fünf Ereignisse: `join` tritt bei und
-// bekommt den vollen Stand als Antwort, `submit` reicht die nächste
-// Änderung ein, `cursor` meldet den eigenen Cursor, `notices` meldet die
-// vollständige Liste der offenen Lösch-Hinweise, und `stream` bringt den
-// Strom des Listen-Prozesses in seiner Reihenfolge. Diese fünf führt
-// `Connection` (`connection.mjs`).
+// bekommt den vollen Stand oder, nach einem Verbindungsabbruch, die
+// verpassten Änderungen als Antwort, `submit` reicht die nächste Änderung
+// ein, `cursor` meldet den eigenen Cursor, `notices` meldet die vollständige
+// Liste der offenen Lösch-Hinweise, und `stream` bringt den Strom des
+// Listen-Prozesses in seiner Reihenfolge, dazu einen vollen Stand, wenn die
+// LiveView selbst neu beigetreten ist. Diese fünf führt `Connection`
+// (`connection.mjs`).
 //
 // Die Lösch-Hinweise zeichnet die LiveView. Ihre Knöpfe schicken die
 // DOM-Ereignisse `outline:restore` und `outline:dismiss` mit der ID des
 // gelöschten Eintrags (`detail.item`) an den Bereich des Hooks; er reicht sie
 // an das Sync-Modul, das wiederherstellt oder den Hinweis schließt.
+//
+// Reißt die Verbindung ab, blendet er „Verbindung unterbrochen“ ein
+// (`#connection-lost`) und nimmt weiter Eingaben an, die das Sync-Modul
+// sammelt. Sperrt das Sync-Modul die Liste nach 30 Sekunden, macht er seinen
+// Bereich unbedienbar (`inert`) und blendet stattdessen die Sperre ein
+// (`#connection-locked`). Nach dem Wiederverbinden tritt er mit
+// Prozess-Kennung und Revision bei; ging dabei ein voller Stand über eigene
+// Eingaben hinweg, blendet er den Hinweis darauf ein (`#inputs-lost`). Die
+// Texte stehen in der Vorlage der LiveView; er blendet sie nur ein und aus.
 
 import {Sync} from "../sync/sync.mjs"
 import {Connection} from "./connection.mjs"
@@ -81,8 +92,10 @@ export const Outline = {
     this.connection = new Connection({
       sync: this.sync,
       push: (event, payload, onReply) => this.pushEvent(event, payload, onReply),
-      loaded: () => {
+      loaded: ({lost}) => {
         this.render()
+        this.showStatus()
+        if (lost) show("inputs-lost", true)
         this.submit()
       },
     })
@@ -108,16 +121,19 @@ export const Outline = {
   },
 
   // Nach einem Verbindungsabbruch ist die LiveView ein neuer Prozess; der
-  // Hook tritt erneut bei und übernimmt den vollen Stand.
+  // Hook tritt erneut bei, mit Prozess-Kennung und Revision, und bekommt die
+  // verpassten Änderungen oder den vollen Stand.
   reconnected() {
-    this.connection.join()
+    this.connection.rejoin()
   },
 
   disconnected() {
     this.connection.disconnected()
+    this.showStatus()
   },
 
   destroyed() {
+    clearTimeout(this.lockTimer)
     document.removeEventListener("selectionchange", this.onSelectionChange)
     window.removeEventListener("resize", this.onResize)
   },
@@ -150,11 +166,30 @@ export const Outline = {
     this.connection.submit()
   },
 
+  // Blendet „Verbindung unterbrochen“ oder die Sperre ein, solange die
+  // Verbindung fehlt, und sperrt den Bereich, sobald das Sync-Modul die Liste
+  // sperrt. Bis dahin sieht er zur Frist erneut nach.
+  showStatus() {
+    const delay = this.sync.lockDelay()
+    const locked = this.sync.locked()
+
+    show("connection-lost", delay !== null && !locked)
+    show("connection-locked", locked)
+    this.el.inert = locked
+
+    clearTimeout(this.lockTimer)
+    if (delay !== null && !locked) this.lockTimer = setTimeout(() => this.showStatus(), delay)
+  },
+
   listen() {
     this.el.addEventListener("beforeinput", (event) => {
       const history = historyInputAction(event.inputType)
 
-      if (history) {
+      if (!this.connection.editable) {
+        // Gesperrt: Der Browser ändert nichts.
+        event.preventDefault()
+        this.showStatus()
+      } else if (history) {
         event.preventDefault()
         if (this.composing === null) this.history(history)
         // Bis die Aufgabe des Ereignisses endet, gilt es als ausgeführt.
@@ -234,7 +269,7 @@ export const Outline = {
       if (target === null) return
 
       event.preventDefault()
-      this.insertPlain(target, event.clipboardData.getData("text/plain"))
+      if (this.connection.editable) this.insertPlain(target, event.clipboardData.getData("text/plain"))
     })
 
     // Verlässt der Fokus Titel und Einträge, ist der eigene Cursor leer.
@@ -259,7 +294,7 @@ export const Outline = {
   // eigene Änderung ein; das Sync-Modul schließt dabei den Hinweis. Der
   // eigene Cursor bleibt, wo er ist.
   restore(item) {
-    if (!this.connection.joined) return
+    if (!this.connection.editable) return
 
     this.sync.restore({item})
     this.render()
@@ -276,7 +311,7 @@ export const Outline = {
   // einen Schritt, setzt er Fokus und Cursor dorthin, wo das Sync-Modul ihn
   // danach hinsetzt.
   history(kind) {
-    if (!this.connection.joined) return
+    if (!this.connection.editable) return
 
     this.readSelection()
     const done = kind === "undo" ? this.sync.undo() : this.sync.redo()
@@ -289,7 +324,7 @@ export const Outline = {
   // Enter: legt einen Eintrag an, teilt ihn oder springt, wie `enterAction`
   // es sagt, und setzt den Cursor dorthin, wo er danach steht.
   enter() {
-    if (!this.connection.joined) return
+    if (!this.connection.editable) return
 
     this.readSelection()
     const action = enterAction(this.sync.view(), this.sync.cursor())
@@ -308,7 +343,7 @@ export const Outline = {
   // wie `checkAction` es sagt. Text und Auswahl im Element bleiben, wie sie
   // sind.
   check() {
-    if (!this.connection.joined) return
+    if (!this.connection.editable) return
 
     this.readSelection()
     const action = checkAction(this.sync.view(), this.sync.cursor())
@@ -323,7 +358,7 @@ export const Outline = {
   // `moveAction` es sagt. Der Eintrag behält den Fokus, und der Cursor steht
   // an derselben Textstelle.
   move(kind) {
-    if (!this.connection.joined) return
+    if (!this.connection.editable) return
 
     this.readSelection()
     const action = moveAction(this.sync.view(), this.sync.cursor(), kind)
@@ -342,7 +377,7 @@ export const Outline = {
   // verschmolzen wird. Sonst löscht er Text.
   backspace(event) {
     const target = targetOf(event.target)
-    if (!this.connection.joined || target === null || target === TITLE) return
+    if (!this.connection.editable || target === null || target === TITLE) return
 
     if (this.elements.get(target).textContent === "") {
       event.preventDefault()
@@ -374,7 +409,7 @@ export const Outline = {
   // `deleteAction` es sagt, und setzt Fokus und Cursor dorthin, wo das
   // Sync-Modul ihn danach hinsetzt.
   remove(kind) {
-    if (!this.connection.joined) return
+    if (!this.connection.editable) return
 
     this.readSelection()
     const action = deleteAction(this.sync.view(), this.sync.cursor(), kind)
@@ -392,7 +427,7 @@ export const Outline = {
   // die Zeilen eines umgebrochenen Eintrags.
   arrow(event, direction) {
     const target = targetOf(event.target)
-    if (!this.connection.joined || target === null) return
+    if (!this.connection.editable || target === null) return
 
     const element = this.elements.get(target)
     const cursor = readCursor(element, target)
@@ -425,7 +460,7 @@ export const Outline = {
 
   selectionChanged() {
     if (this.reconciling) return
-    if (this.connection.joined && this.readSelection()) this.submit()
+    if (this.connection.editable && this.readSelection()) this.submit()
   },
 
   // Fügt Text als einzeiligen Klartext an der Auswahl ein.
@@ -445,7 +480,14 @@ export const Outline = {
   // Liest den Text eines Elements nach einer Eingabe und reicht die
   // Änderung an das Sync-Modul.
   read(target) {
-    if (!this.connection.joined || target === null) return
+    if (target === null) return
+
+    // Was trotz Sperre ins Element kam, etwa aus einer zusammengesetzten
+    // Zeicheneingabe, ersetzt die Anzeige.
+    if (!this.connection.editable) {
+      this.render()
+      return
+    }
 
     const element = this.elements.get(target)
     const raw = element.textContent
@@ -543,7 +585,7 @@ export const Outline = {
   // Überlagerung, in der Farbe ihres Bearbeiters: die Auswahl hinterlegt,
   // den Cursor als Strich an ihrem Ende mit dem Namen darüber.
   drawCursors() {
-    if (!this.connection.joined) return
+    if (this.structure === null) return
 
     const origin = this.el.getBoundingClientRect()
     const marks = []
@@ -881,4 +923,10 @@ function checkedOf(view) {
 
   visit(view.items)
   return checked
+}
+
+// Blendet einen der Hinweise zur Verbindung aus der Vorlage der LiveView ein
+// oder aus.
+function show(id, visible) {
+  document.getElementById(id)?.toggleAttribute("hidden", !visible)
 }
