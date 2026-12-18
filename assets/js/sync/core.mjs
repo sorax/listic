@@ -333,6 +333,24 @@ export function applyMergeAnyway(state, change) {
   return mergeAt(state, change)
 }
 
+// Gründe, aus denen ein Verschmelzen in `applyAnyway` trotzdem gilt.
+const ANYWAY = ["has_children", "not_above"]
+
+// Wendet eine Änderung so an, wie das Sync-Modul eine wartende in der Anzeige
+// anwendet: Tippen und Teilen gelten auch an einem gelöschten Eintrag,
+// Verschmelzen auch, wenn der Eintrag Unter-Einträge hat oder nicht mehr
+// direkt unter dem Ziel steht (`applyTextToDeleted`, `applySplitToDeleted`,
+// `applyMergeAnyway`).
+export function applyAnyway(state, change) {
+  const result = applyChange(state, change)
+  if (result.ok) return result
+
+  if (result.error === "deleted_item" && change.type === "text") return applyTextToDeleted(state, change)
+  if (result.error === "deleted_item" && change.type === "split") return applySplitToDeleted(state, change)
+  if (ANYWAY.includes(result.error) && change.type === "merge") return applyMergeAnyway(state, change)
+  return result
+}
+
 function mergeAt(state, change) {
   const {item, target, position} = change
   if (state.items.get(target).text.length !== position) return {ok: false, error: "length_mismatch"}
